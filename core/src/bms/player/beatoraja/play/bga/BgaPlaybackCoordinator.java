@@ -19,6 +19,7 @@ final class BgaPlaybackCoordinator {
     interface Decoder extends AutoCloseable {
         DecodedFrameQueue queue();
         void seek(long targetUs, long generation) throws Exception;
+        default boolean needsStep(long targetUs, boolean loop) { return true; }
         void step(long targetUs, boolean loop) throws Exception;
         void close() throws Exception;
     }
@@ -189,6 +190,8 @@ final class BgaPlaybackCoordinator {
         public void play(long time, boolean loop) { request(this, time, time, 1, false); }
         public void stop() {
             playback = null; uploadedToken = -1;
+            Binding binding = frames.get();
+            if (binding != null) binding.worker.wake();
             if (layerVariant != null) layerVariant.stop();
             if (missVariant != null) missVariant.stop();
         }
@@ -284,9 +287,10 @@ final class BgaPlaybackCoordinator {
             long token = -1;
             try {
                 while (!disposed) {
-                    Movie next = desired;
-                    if (next != null && (next.failed || next.failureReported.get() || next.disposed || next.playback == null
-                            || next.playback.generation != generation.get())) next = null;
+                    Movie assigned = desired;
+                    Playback assignment = assigned == null ? null : assigned.playback;
+                    Movie next = assignment == null || assigned.failed || assigned.failureReported.get()
+                            || assigned.disposed || assignment.generation != generation.get() ? null : assigned;
                     if (next != current) {
                         if (current != null && decoder != null) clearQueue(current, decoder);
                         if (decoder != null) { closeDecoder(decoder, current); decoder = null; }
@@ -301,7 +305,13 @@ final class BgaPlaybackCoordinator {
                             } catch (Exception | LinkageError error) { fail(current, error); }
                         }
                     }
-                    if (decoder != null && current != null) {
+                    if (current == null) {
+                        // Request, reset and dispose all unpark the worker. No idle polling.
+                        if (!disposed && desired == assigned
+                                && (assigned == null || assigned.playback == assignment)) LockSupport.park(this);
+                        continue;
+                    }
+                    if (decoder != null) {
                         publishQueue(current, decoder);
                         Playback request = current.playback;
                         if (request != null && request.generation == generation.get()
@@ -312,7 +322,15 @@ final class BgaPlaybackCoordinator {
                                     token = request.token;
                                     current.processedToken = token;
                                 }
-                                decoder.step(current.targetUs, request.loop);
+                                long targetUs = current.targetUs;
+                                if (!decoder.needsStep(targetUs, request.loop)) {
+                                    // Ahead of playback or at EOF. A render tick, seek, or
+                                    // ownership change will signal us, even if it raced park.
+                                    if (!disposed && desired == current && current.playback == request
+                                            && current.targetUs == targetUs) LockSupport.park(this);
+                                    continue;
+                                }
+                                decoder.step(targetUs, request.loop);
                             } catch (Exception | LinkageError error) { fail(current, error); }
                         }
                     }

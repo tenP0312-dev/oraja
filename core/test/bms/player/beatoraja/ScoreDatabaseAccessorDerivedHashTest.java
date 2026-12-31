@@ -16,6 +16,25 @@ class ScoreDatabaseAccessorDerivedHashTest {
     Path temporaryDirectory;
 
     @Test
+    void importDoesNotReplaceAnUnreadablePersonalBest() throws Exception {
+        Path file = temporaryDirectory.resolve("score.db");
+        ScoreDatabaseAccessor db = new ScoreDatabaseAccessor(file.toString());
+        db.createTable();
+        db.setScoreData(score("existing", 0, 5));
+        try (var connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file);
+             var sql = connection.createStatement()) {
+            sql.executeUpdate("UPDATE score SET notes=0 WHERE sha256='existing'");
+            new bms.player.beatoraja.external.ScoreDataImporter(db).importScores(
+                    new ScoreData[]{score("existing", 0, 3), score("new", 0, 4)}, "LR2");
+            try (var row = sql.executeQuery("SELECT clear, notes FROM score WHERE sha256='existing'")) {
+                assertEquals(5, row.getInt("clear"));
+                assertEquals(0, row.getInt("notes"));
+            }
+            assertEquals(4, db.getScoreData("new", 0).getClear());
+        }
+    }
+
+    @Test
     void readsDerivedKeysInOneBatchAndFallsBackToModeZero() throws Exception {
         ScoreDatabaseAccessor database = new ScoreDatabaseAccessor(
                 temporaryDirectory.resolve("score.db").toString()

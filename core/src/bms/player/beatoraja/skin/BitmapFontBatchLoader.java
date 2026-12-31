@@ -36,7 +36,7 @@ public class BitmapFontBatchLoader {
         for (JsonSkin.Font font : skin.font) {
             try {
                 Path path = skinPath.getParent().resolve(font.path);
-                boolean validPath = path.toString().toLowerCase().endsWith(".fnt");
+                boolean validPath = path.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".fnt");
                 boolean alreadyCached = BitmapFontCache.Has(path);
                 if (!validPath || alreadyCached) continue;
                 fontPaths.put(path, font.type);

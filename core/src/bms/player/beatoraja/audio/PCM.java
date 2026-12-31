@@ -288,6 +288,7 @@ public abstract class PCM<T> {
 		int channels = 0;
 		int sampleRate = 0;
 		int bitsPerSample = 0;
+		boolean integer32;
 		int blockAlign = 0;
 		
 		private final AudioDriver driver;
@@ -369,6 +370,7 @@ public abstract class PCM<T> {
 			// TODO prefferedSampleRate, prefferedChannelsを使って逐次変換し、メモリ確保のコストを減らす
 			// final long time = System.nanoTime();
 			pcm = null;
+			integer32 = false;
 
 			final String name = displayName.toLowerCase(java.util.Locale.ROOT);
 			//WAVFile wavfile = WAVFile.fromFile(p);
@@ -381,6 +383,7 @@ public abstract class PCM<T> {
 						channels = input.channels;
 						sampleRate = input.sampleRate;
 						bitsPerSample = input.bitsPerSample;
+						integer32 = input.type == 1 && bitsPerSample == 32;
 						
 						if(bitsPerSample == 16) {
 							pcm = allocatePcmBuffer(input.dataRemaining, displayName);
@@ -676,6 +679,7 @@ public abstract class PCM<T> {
 	/** @author Nathan Sweet */
 	private static class WavInputStream extends FilterInputStream {
 		private int dataRemaining;
+		private boolean oddChunkSkipped;
 		/**
 		 * PCMのタイプ
 		 */
@@ -702,7 +706,8 @@ public abstract class PCM<T> {
 
 				int fmtChunkLength = seekToChunk('f', 'm', 't', ' ');
 
-				type = read() & 0xff | (read() & 0xff) << 8;
+				if (fmtChunkLength < 16) throw new IOException("Short WAV fmt chunk");
+				int format = read() & 0xff | (read() & 0xff) << 8;
 
 				channels = read() & 0xff | (read() & 0xff) << 8;
 
@@ -714,7 +719,28 @@ public abstract class PCM<T> {
 
 				bitsPerSample = read() & 0xff | (read() & 0xff) << 8;
 
-				skipFully(fmtChunkLength - 16);
+				// WAVE_FORMAT_EXTENSIBLE stores the PCM/float subtype in a GUID.
+				if (format == 0xfffe) {
+					int extensionSize = read() | (read() << 8);
+					if (extensionSize < 22 || extensionSize > fmtChunkLength - 18)
+						throw new IOException("Invalid WAV extension");
+					skipFully(6);
+					type = read();
+					if (type != 1 && type != 3) throw new IOException("Unsupported WAV subtype");
+					for (int b : new int[]{0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}) {
+						if (read() != b) throw new IOException("Invalid WAV subtype GUID");
+					}
+					skipFully(fmtChunkLength - 40);
+				} else {
+					type = format;
+					skipFully(fmtChunkLength - 16);
+				}
+				oddChunkSkipped = (fmtChunkLength & 1) != 0;
+				if (channels <= 0 || sampleRate <= 0 || (type == 3 && bitsPerSample != 32)
+						|| (type == 1 && bitsPerSample != 8 && bitsPerSample != 16
+								&& bitsPerSample != 24 && bitsPerSample != 32)) {
+					throw new IOException("Invalid or unsupported WAV format");
+				}
 
 				dataRemaining = seekToChunk('d', 'a', 't', 'a');
 			} catch (Throwable ex) {
@@ -725,16 +751,20 @@ public abstract class PCM<T> {
 
 		private int seekToChunk(char c1, char c2, char c3, char c4) throws IOException {
 			while (true) {
-				boolean found = read() == c1;
+				int first = read();
+				// Some writers omit RIFF's zero padding after odd-sized chunks.
+				if (oddChunkSkipped && first == 0) first = read();
+				boolean found = first == c1;
 				found &= read() == c2;
 				found &= read() == c3;
 				found &= read() == c4;
 				int chunkLength = read() & 0xff | (read() & 0xff) << 8 | (read() & 0xff) << 16 | (read() & 0xff) << 24;
-				if (chunkLength == -1)
+				if (chunkLength < 0)
 					throw new IOException("Chunk not found: " + c1 + c2 + c3 + c4);
 				if (found)
 					return chunkLength;
 				skipFully(chunkLength);
+				oddChunkSkipped = (chunkLength & 1) != 0;
 			}
 		}
 
@@ -747,10 +777,12 @@ public abstract class PCM<T> {
 			}
 		}
 
-		public int read(byte[] buffer) throws IOException {
+		@Override
+		public int read(byte[] buffer, int offset, int count) throws IOException {
+			if (count == 0) return 0;
 			if (dataRemaining == 0)
 				return -1;
-			int length = Math.min(super.read(buffer), dataRemaining);
+			int length = super.read(buffer, offset, Math.min(count, dataRemaining));
 			if (length == -1)
 				return -1;
 			dataRemaining -= length;

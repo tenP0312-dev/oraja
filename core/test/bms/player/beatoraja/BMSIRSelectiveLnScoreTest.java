@@ -19,6 +19,40 @@ class BMSIRSelectiveLnScoreTest {
             CourseData.CourseDataConstraint.NO_SPEED, CourseData.CourseDataConstraint.GAUGE_7KEYS};
 
     @Test
+    void invalidExistingRowsAbortSingleAndCourseWritesWithoutReplacingBest() throws Exception {
+        var f = fixture("invalid-pb", 0);
+        BMSModel model = f.resource.loadBMSModel(chart(0), 0);
+        BMSModel[] course = {model, model};
+        assertTrue(f.data.tryWriteScoreData(score(5, 1), model, 0, true));
+        assertTrue(f.data.tryWriteScoreData(score(5, 1), course, 0, 0, CONSTRAINTS, true));
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + f.root.resolve("score.db"));
+             var statement = db.createStatement()) {
+            assertEquals(2, statement.executeUpdate("UPDATE score SET notes=0"));
+            assertFalse(f.data.tryWriteScoreData(score(6, 2), model, 0, true));
+            assertFalse(f.data.tryWriteScoreData(score(6, 2), course, 0, 0, CONSTRAINTS, true));
+            try (var rows = statement.executeQuery("SELECT count(*) FROM score WHERE clear=5 AND notes=0 AND playcount=1")) {
+                assertTrue(rows.next());
+                assertEquals(2, rows.getInt(1));
+            }
+        }
+    }
+
+    @Test
+    void sqlErrorsAbortReadAndFailedCommitDoesNotReportSuccess() throws Exception {
+        var f = fixture("sql-failure", 0);
+        BMSModel model = f.resource.loadBMSModel(chart(0), 0);
+        assertTrue(f.data.tryWriteScoreData(score(5, 1), model, 0, true));
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + f.root.resolve("score.db"));
+             var statement = db.createStatement()) {
+            statement.execute("CREATE TRIGGER refuse BEFORE INSERT ON score BEGIN SELECT RAISE(ABORT, 'full'); END");
+            assertFalse(f.data.tryWriteScoreData(score(6, 2), model, 0, true));
+            assertEquals(5, f.data.readScoreData(model, 0).getClear());
+            statement.execute("ALTER TABLE score RENAME TO unavailable");
+            assertFalse(f.data.tryWriteScoreData(score(6, 2), model, 0, true));
+        }
+    }
+
+    @Test
     void sharedAndConvertedChartsRoundTripThroughModelCatalogBulkCacheAndDeletion() throws Exception {
         for (int authored = -1; authored <= 4; authored++) {
             for (int selected = 0; selected <= 2; selected++) {

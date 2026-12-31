@@ -29,6 +29,10 @@ import bms.player.beatoraja.skin.*;
 import bms.player.beatoraja.song.SongData;
 
 public class IntegerPropertyFactory {
+	private static ScoreData selectedScore(MusicSelector selector) {
+		Bar selected = selector.getSelectedBar();
+		return selected == null ? null : selected.getScore();
+	}
 	private static int savedGreenNumber(PlayConfig pc) {
 		return pc.isBmsirFloatingHispeedEnabled()
 				? BMSIRFloatingHispeed.greenNumber(pc.getBmsirFloatingGreenFrames())
@@ -376,11 +380,13 @@ public class IntegerPropertyFactory {
 		case NUMBER_MAXCOMBO2:
 			return (state) -> {
 				if (state instanceof MusicSelector) {
-					final ScoreData score = ((MusicSelector)state).getBarManager().getSelected().getScore();
+					final ScoreData score = selectedScore((MusicSelector) state);
 					return score != null ? score.getCombo() : Integer.MIN_VALUE;
 				}
 				if (state instanceof BMSPlayer) {
-					return ((BMSPlayer) state).getJudgeManager().getScoreData().getCombo();
+					var manager = ((BMSPlayer) state).getJudgeManager();
+					ScoreData score = manager == null ? null : manager.getScoreData();
+					return score == null ? Integer.MIN_VALUE : score.getCombo();
 				}
 				if (state instanceof AbstractResult) {
 					final ScoreData score = ((AbstractResult) state).getNewScore();
@@ -471,7 +477,7 @@ public class IntegerPropertyFactory {
 		case NUMBER_MISSCOUNT2:
 			return (state) -> {
 				if (state instanceof MusicSelector) {
-					final ScoreData score = ((MusicSelector)state).getBarManager().getSelected().getScore();
+					final ScoreData score = selectedScore((MusicSelector) state);
 					return score != null ? score.getMinbp() : Integer.MIN_VALUE;
 				}
 				if (state instanceof AbstractResult) {
@@ -552,21 +558,21 @@ public class IntegerPropertyFactory {
 
 		playcount(77, (state) -> {
 			if (state instanceof MusicSelector) {
-				final ScoreData score = ((MusicSelector)state).getBarManager().getSelected().getScore();
+				final ScoreData score = selectedScore((MusicSelector) state);
 				return score != null ? score.getPlaycount() : Integer.MIN_VALUE;
 			}
 			return Integer.MIN_VALUE;
 		}),
 		clearcount(78, (state) -> {
 			if (state instanceof MusicSelector) {
-				final ScoreData score = ((MusicSelector)state).getBarManager().getSelected().getScore();
+				final ScoreData score = selectedScore((MusicSelector) state);
 				return score != null ? score.getClearcount() : Integer.MIN_VALUE;
 			}
 			return Integer.MIN_VALUE;
 		}),
 		failcount(79, (state) -> {
 			if (state instanceof MusicSelector) {
-				final ScoreData score = ((MusicSelector)state).getBarManager().getSelected().getScore();
+				final ScoreData score = selectedScore((MusicSelector) state);
 				return score != null ? score.getPlaycount() - score.getClearcount() : Integer.MIN_VALUE;
 			}
 			return Integer.MIN_VALUE;

@@ -24,6 +24,27 @@ public abstract class SkinObject extends DisposableObject {
 	private int[] offset = new int[0];
 
 	private boolean relative;
+	private int offsetCenter;
+
+	public void setOffsetCenter(int value) {
+		offsetCenter = value >= 1 && value <= 9 ? value : 0;
+	}
+
+	public int getOffsetCenter() {
+		return offsetCenter;
+	}
+
+	public static float offsetCenterX(int value) { return CENTERX[value]; }
+	public static float offsetCenterY(int value) { return CENTERY[value]; }
+
+	static void applyOffset(Rectangle target, SkinOffset off, int anchor, boolean relative) {
+		if (!relative || anchor != 0) {
+			target.x += (relative ? 0 : off.x) - off.w * CENTERX[anchor];
+			target.y += (relative ? 0 : off.y) - off.h * CENTERY[anchor];
+		}
+		target.width += off.w;
+		target.height += off.h;
+	}
 
 	/**
 	 * 参照するタイマー定義
@@ -329,7 +350,6 @@ public abstract class SkinObject extends DisposableObject {
 		}
 		nowtime = time;
 		rate = -1;
-		index = -1;
 		for(int i = 0;i < off.length;i++) {
 			off[i] = state != null ? state.getOffsetValue(offset[i]) : null;
 		}
@@ -357,12 +377,7 @@ public abstract class SkinObject extends DisposableObject {
 
 			for(SkinOffset off : this.off) {
 				if (off != null) {
-					if(!relative) {
-						region.x += off.x - off.w / 2;
-						region.y += off.y - off.h / 2;
-					}
-					region.width += off.w;
-					region.height += off.h;
+					applyOffset(region, off, offsetCenter, relative);
 				}
 			}
 			return;
@@ -374,12 +389,7 @@ public abstract class SkinObject extends DisposableObject {
 			region.set(fixr);
 			for(SkinOffset off : this.off) {
 				if (off != null) {
-					if(!relative) {
-						region.x += off.x - off.w / 2;
-						region.y += off.y - off.h / 2;
-					}
-					region.width += off.w;
-					region.height += off.h;
+					applyOffset(region, off, offsetCenter, relative);
 				}
 			}
 			return;
@@ -460,32 +470,27 @@ public abstract class SkinObject extends DisposableObject {
 		if(rate != -1) {
 			return;
 		}
-		long time2 = dst[dst.length - 1].time;
-		if(nowtime == time2) {
-			this.rate = 0;
-			this.index = dst.length - 1;
+		int last = dst.length - 1;
+		if (nowtime >= dst[last].time) {
+			index = last;
+			rate = 0;
 			return;
 		}
-		for (int i = dst.length - 2; i >= 0; i--) {
-			final long time1 = dst[i].time;
-			if (time1 <= nowtime && time2 > nowtime) {
-				float rate = (float) (nowtime - time1) / (time2 - time1);
-				switch(acc) {
-				case 1:
-					rate = rate * rate;
-					break;
-				case 2:
-					rate = 1 - (rate - 1) * (rate - 1);
-					break;
-				}
-				this.rate = rate;
-				this.index = i;
-				return;
+		// Reuse the current interval for consecutive frames. On a seek or loop,
+		// find the last destination at or before nowtime, including equal timestamps.
+		if (index >= last || nowtime < dst[index].time || nowtime >= dst[index + 1].time) {
+			int low = 0, high = last;
+			while (low + 1 < high) {
+				int middle = (low + high) >>> 1;
+				if (dst[middle].time <= nowtime) low = middle;
+				else high = middle;
 			}
-			time2 = time1;
+			index = low;
 		}
-		this.rate = 0;
-		this.index = 0;
+		long start = dst[index].time;
+		rate = (float) (nowtime - start) / (dst[index + 1].time - start);
+		if (acc == 1) rate *= rate;
+		else if (acc == 2) rate = 1 - (rate - 1) * (rate - 1);
 	}
 	
 	public boolean validate() {
@@ -503,6 +508,13 @@ public abstract class SkinObject extends DisposableObject {
 	}
 
 	public void prepare(long time, MainState state, float offsetX, float offsetY) {
+		// Only skip the entire condition list when all entries are passive. An earlier
+		// condition can otherwise change the timer or short-circuit a Lua callback.
+		if (dsttimer != null && dstdraw.length != 0 && dsttimer.isDefinitelyOff(state)
+				&& passiveConditions()) {
+			draw = false;
+			return;
+		}
 		for (BooleanProperty draw : dstdraw) {
 			if(!draw.get(state)) {
 				this.draw = false;
@@ -511,6 +523,7 @@ public abstract class SkinObject extends DisposableObject {
 		}
 		draw = true;
 		prepareRegion(time, state);
+		if (!draw) return;
 		region.x += offsetX;
 		region.y += offsetY;
 		if (mouseRect != null && !mouseRect.contains(state.main.getInputProcessor().getMouseX() -region.x,
@@ -521,6 +534,13 @@ public abstract class SkinObject extends DisposableObject {
 
 		prepareColor();
 		prepareAngle();
+	}
+
+	private boolean passiveConditions() {
+		for (BooleanProperty condition : dstdraw) {
+			if (!condition.hasNoSideEffects()) return false;
+		}
+		return true;
 	}
 
 	public abstract void draw(SkinObjectRenderer sprite);

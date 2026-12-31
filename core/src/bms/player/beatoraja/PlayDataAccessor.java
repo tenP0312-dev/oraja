@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 import java.util.stream.Stream;
 import java.util.function.Function;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 
 import bms.model.BMSModel;
 import bms.model.TimeLine;
@@ -308,7 +307,13 @@ public final class PlayDataAccessor {
 		// The remote MANIAC sync does not identify forced-LN policy; retain it in the ordinary pool.
 		if (forceLn()) return;
 		int mode = Math.max(0, incoming.getMode());
-		ScoreData stored = maniacScoredb.getScoreData(storageHash, mode);
+		ScoreData stored;
+		try {
+			stored = maniacScoredb.readForUpdate(storageHash, mode);
+		} catch (java.sql.SQLException error) {
+			logger.error("MANIAC スコアの読込に失敗したため同期を中止しました", error);
+			return;
+		}
 		int playcount = stored == null ? 0 : stored.getPlaycount();
 		int clearcount = stored == null ? 0 : stored.getClearcount();
 		if (stored == null) {
@@ -326,7 +331,7 @@ public final class PlayDataAccessor {
 		stored.setPlaycount(playcount);
 		stored.setClearcount(clearcount);
 		stored.setScorehash(getScoreHash(stored));
-		maniacScoredb.setScoreData(stored);
+		if (!maniacScoredb.saveScores(stored)) return;
 		if (maniacMetadata != null) {
 			maniacMetadata.recordSynced(
 					storageHash,
@@ -384,18 +389,28 @@ public final class PlayDataAccessor {
 	 *            プレイ回数のみ反映する場合はfalse
 	 */
 	public void writeScoreData(ScoreData newscore, BMSModel model, int lnmode, boolean updateScore) {
-		if (bms.player.beatoraja.pattern.BMSIRSevenToNineModifier.isApplied(model)) return;
+		tryWriteScoreData(newscore, model, lnmode, updateScore);
+	}
+
+	public boolean tryWriteScoreData(ScoreData newscore, BMSModel model, int lnmode, boolean updateScore) {
+		if (bms.player.beatoraja.pattern.BMSIRSevenToNineModifier.isApplied(model)) return true;
 		// NONSTOP MIX keeps its own records (Issue #535); nothing reaches the chart score database
-		if (bms.player.beatoraja.nonstop.MixRuntime.isMix(model)) return;
+		if (bms.player.beatoraja.nonstop.MixRuntime.isMix(model)) return true;
 		String hash = scoreHash(model);
 		ScoreDatabaseAccessor targetDatabase = scoreDatabase(model);
 		if (newscore == null) {
-			return;
+			return true;
 		}
         if (BMSIRParserCompatibility.affected(model)) newscore.setSha256(hash);
 		boolean changedLnMode = BMSIRLongNoteMode.separatesScore(model);
-		ScoreData score = BMSIRLongNoteMode.compatibleScore(
-				targetDatabase.getScoreData(hash, model.containsUndefinedLongNote() ? lnmode : 0), changedLnMode);
+		ScoreData score;
+		try {
+			score = BMSIRLongNoteMode.compatibleScore(
+					targetDatabase.readForUpdate(hash, model.containsUndefinedLongNote() ? lnmode : 0), changedLnMode);
+		} catch (java.sql.SQLException error) {
+			logger.error("既存スコアの読込に失敗したため保存を中止しました", error);
+			return false;
+		}
 		int previousEx = score == null ? -1 : score.getExscore();
 
 		if (score == null) {
@@ -466,7 +481,7 @@ public final class PlayDataAccessor {
 		score.setPlaycount(score.getPlaycount() + 1);
 		score.setDate(Calendar.getInstance(TimeZone.getDefault()).getTimeInMillis() / 1000L);
 		score.setScorehash(getScoreHash(score));
-		targetDatabase.setScoreData(score);
+		if (!targetDatabase.saveScores(score)) return false;
         if (updateScore && songDatabase != null && targetDatabase != maniacScoredb
                 && targetDatabase != forcedManiacScoredb) {
             // Already on the score-save path: no new render-thread chart/file reads.
@@ -513,6 +528,7 @@ public final class PlayDataAccessor {
 		}
 		updatePlayerData(newscore, time, targetDatabase);
 		logger.info("スコアデータベース更新完了 ");
+		return true;
 	}
 
 	private boolean forceLn() { return playerConfig != null && playerConfig.isBmsirForceLn(); }
@@ -544,6 +560,10 @@ public final class PlayDataAccessor {
 
 	private void updatePlayerData(ScoreData score, long time, ScoreDatabaseAccessor database) {
 		PlayerData pd = database.getPlayerData();
+		if (pd == null) {
+			logger.warn("プレイヤー集計を読み込めないため更新を省略しました");
+			return;
+		}
 		pd.setEpg(pd.getEpg() + score.getEpg());
 		pd.setLpg(pd.getLpg() + score.getLpg());
 		pd.setEgr(pd.getEgr() + score.getEgr());
@@ -636,6 +656,11 @@ public final class PlayDataAccessor {
 	 */
 	public void writeScoreData(ScoreData newscore, BMSModel[] models, int lnmode, int option,
 			CourseData.CourseDataConstraint[] constraint, boolean updateScore) {
+		tryWriteScoreData(newscore, models, lnmode, option, constraint, updateScore);
+	}
+
+	public boolean tryWriteScoreData(ScoreData newscore, BMSModel[] models, int lnmode, int option,
+			CourseData.CourseDataConstraint[] constraint, boolean updateScore) {
 		String hash = "";
 		int totalnotes = 0;
 		boolean ln = false;
@@ -645,7 +670,7 @@ public final class PlayDataAccessor {
 			ln |= model.containsUndefinedLongNote();
 		}
 		if (newscore == null) {
-			return;
+			return true;
 		}
         if (Arrays.stream(models).anyMatch(BMSIRParserCompatibility::affected)) newscore.setSha256(hash);
 		int hispeed = 0;
@@ -683,8 +708,14 @@ public final class PlayDataAccessor {
 		}
 		boolean changedLnMode = Arrays.stream(models).anyMatch(BMSIRLongNoteMode::separatesScore);
 		ScoreDatabaseAccessor targetDatabase = changedLnMode ? forcedScoredb : scoredb;
-		ScoreData score = BMSIRLongNoteMode.compatibleScore(targetDatabase.getScoreData(hash,
-				(ln ? lnmode : 0) + option * 10 + hispeed * 100 + judge * 1000 + gauge * 10000), changedLnMode);
+		ScoreData score;
+		try {
+			score = BMSIRLongNoteMode.compatibleScore(targetDatabase.readForUpdate(hash,
+					(ln ? lnmode : 0) + option * 10 + hispeed * 100 + judge * 1000 + gauge * 10000), changedLnMode);
+		} catch (java.sql.SQLException error) {
+			logger.error("既存コーススコアの読込に失敗したため保存を中止しました", error);
+			return false;
+		}
 
 		if (score == null) {
 			score = new ScoreData();
@@ -707,7 +738,7 @@ public final class PlayDataAccessor {
 		score.setPlaycount(score.getPlaycount() + 1);
 		score.setDate(Calendar.getInstance(TimeZone.getDefault()).getTimeInMillis() / 1000L);
 		score.setScorehash(getScoreHash(score));
-		targetDatabase.setScoreData(score);
+		if (!targetDatabase.saveScores(score)) return false;
 		if (updateScore) for (BMSModel stage : models) refreshParserCatalog(stage);
 		ScoreLogDatabaseAccessor courseLog = changedLnMode ? forcedScorelogdb : scorelogdb;
 		newscore.setMode(score.getMode());
@@ -718,7 +749,7 @@ public final class PlayDataAccessor {
 		}
 
 		logger.info("スコアデータベース更新完了 ");
-
+		return true;
 	}
 
 	private String getScoreHash(ScoreData score) {
@@ -933,23 +964,22 @@ public final class PlayDataAccessor {
 	 *            LNモード
 	 */
 	public void wrireReplayData(ReplayData rd, BMSModel model, int lnmode, int index) {
-		if (bms.player.beatoraja.pattern.BMSIRSevenToNineModifier.isApplied(model)) return;
-		File replaydir = new File(this.getReplayDataFolder());
-		if (!replaydir.exists()) {
-			replaydir.mkdirs();
-		}
+		tryWriteReplayData(rd, model, lnmode, index);
+	}
+
+	public boolean tryWriteReplayData(ReplayData rd, BMSModel model, int lnmode, int index) {
+		if (bms.player.beatoraja.pattern.BMSIRSevenToNineModifier.isApplied(model)) return false;
 		Json json = new Json();
 		json.setOutputType(OutputType.json);
 		try {
+			Files.createDirectories(Paths.get(getReplayDataFolder()));
 			String path = this.getReplayDataFilePath(model, lnmode, index) + ".brd";
 			rd.shrink();
-			OutputStreamWriter fw = new OutputStreamWriter(
-					new BufferedOutputStream(new GZIPOutputStream(new FileOutputStream(path))), "UTF-8");
-			fw.write(json.prettyPrint(rd));
-			fw.flush();
-			fw.close();
-		} catch (IOException e) {
-			e.printStackTrace();
+			SafeFiles.writeJson(Paths.get(path), json.prettyPrint(rd), true);
+			return true;
+		} catch (IOException | RuntimeException e) {
+			logger.error("リプレイ保存に失敗しました", e);
+			return false;
 		}
 
 	}
@@ -1013,13 +1043,18 @@ public final class PlayDataAccessor {
 
 	public void wrireReplayData(ReplayData[] rd, BMSModel[] models, int lnmode, int index,
 			CourseData.CourseDataConstraint[] constraint) {
+		tryWriteReplayData(rd, models, lnmode, index, constraint);
+	}
+
+	public boolean tryWriteReplayData(ReplayData[] rd, BMSModel[] models, int lnmode, int index,
+			CourseData.CourseDataConstraint[] constraint) {
 		String[] hashes = new String[models.length];
 		boolean ln = false;
 		for (int i = 0; i < models.length; i++) {
 			hashes[i] = BMSIRLongNoteMode.replayHash(models[i], models[i].getSHA256());
 			ln |= models[i].containsUndefinedLongNote();
 		}
-		this.wrireReplayData(rd, hashes, ln, lnmode, index, constraint);
+		return tryWriteCourseReplay(rd, hashes, ln, lnmode, index, constraint);
 
 	}
 
@@ -1035,19 +1070,23 @@ public final class PlayDataAccessor {
 	 */
 	public void wrireReplayData(ReplayData[] rd, String[] hash, boolean ln, int lnmode, int index,
 			CourseData.CourseDataConstraint[] constraint) {
+		tryWriteCourseReplay(rd, hash, ln, lnmode, index, constraint);
+	}
+
+	private boolean tryWriteCourseReplay(ReplayData[] rd, String[] hash, boolean ln, int lnmode, int index,
+			CourseData.CourseDataConstraint[] constraint) {
 		Json json = new Json();
 		json.setOutputType(OutputType.json);
 		try {
+			Files.createDirectories(Paths.get(getReplayDataFolder()));
 			String path = this.getReplayDataFilePath(hash, ln, lnmode, index, constraint) + ".brd";
 			Stream.of(rd).forEach(ReplayData::shrink);
-			OutputStreamWriter fw = new OutputStreamWriter(
-					new BufferedOutputStream(new GZIPOutputStream(new FileOutputStream(path))), "UTF-8");
-			fw.write(json.prettyPrint(rd));
-			fw.flush();
-			fw.close();
+			SafeFiles.writeJson(Paths.get(path), json.prettyPrint(rd), true);
 			logger.info("コースリプレイを保存:{}", path);
-		} catch (IOException e) {
-			e.printStackTrace();
+			return true;
+		} catch (IOException | RuntimeException e) {
+			logger.error("コースリプレイ保存に失敗しました", e);
+			return false;
 		}
 	}
 

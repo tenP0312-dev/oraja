@@ -43,7 +43,7 @@ public class FloatPCM extends PCM<float[]> {
 		case 32:
 			sample = new float[bytes / 4];
 			for (int i = 0; i < sample.length; i++) {
-				sample[i] = pcm.getFloat();
+				sample[i] = loader.integer32 ? pcm.getInt() / 2147483648f : pcm.getFloat();
 			}
 			break;
 		default:

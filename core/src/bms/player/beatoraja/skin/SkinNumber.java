@@ -191,6 +191,15 @@ public final class SkinNumber extends SkinObject {
 	}
 
 	public void draw(SkinObjectRenderer sprite) {
+		sprite.beginDigits();
+		try {
+			drawDigits(sprite);
+		} finally {
+			sprite.endDigits();
+		}
+	}
+
+	private void drawDigits(SkinObjectRenderer sprite) {
 		for (int j = 0; j < currentImages.length; j++) {
 			if (currentImages[j] != null) {
 				if(offsets != null && j < offsets.length) {

@@ -117,6 +117,7 @@ public class TimerManager {
 	}
 
     public void setFrozen(boolean freeze) { this.frozen = freeze; }
+    public boolean isFrozen() { return frozen; }
 	
 	public void update() {
         if (!frozen) nowmicrotime = ((System.nanoTime() - starttime) / 1000);

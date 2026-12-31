@@ -206,7 +206,7 @@ public class EventFactory {
 			}
 			if(state instanceof MusicSelector selector && selector.getBarManager().getSelected() instanceof SongBar songbar && songbar.existsSong()) {
 				try (Stream<Path> paths = Files.list(Paths.get(songbar.getSongData().getPath()).getParent())) {
-					paths.filter(p -> !Files.isDirectory(p) && p.toString().toLowerCase().endsWith(".txt")).forEach(p -> {
+					paths.filter(p -> !Files.isDirectory(p) && p.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".txt")).forEach(p -> {
 						try {
 							Desktop.getDesktop().open(p.toFile());
 						} catch (IOException e) {

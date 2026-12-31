@@ -164,7 +164,7 @@ public class MainController {
 
 	public ImGuiRenderer imGui;
 
-	public List<IRSendStatus> irSendStatus = new ArrayList<IRSendStatus>();
+	public List<IRSendStatus> irSendStatus = new java.util.concurrent.CopyOnWriteArrayList<>();
 
 	private final static List<Consumer<MainController>> beforeRenderTasks = new ArrayList<>();
 	private final static List<Consumer<MainController>> afterRenderTasks = new ArrayList<>();
@@ -309,9 +309,6 @@ public class MainController {
 				this::finishIrInitialization
 		));
 		tasks.add(StartupTask.optional("ライバル情報", () -> {
-			if (ir.length == 0) {
-				return StartupTask.Result.skip("IR未接続");
-			}
 			rivals.update(this);
 			return StartupTask.Result.ok(rivals.getRivalCount() + "人");
 		}));
@@ -1719,7 +1716,7 @@ public class MainController {
 
 	public void updateSong(String path, boolean updateParentWhenMissing, Runnable completion) {
 		synchronized (songUpdateLock) {
-			if (updateSong == null) {
+			if (updateSong == null && pendingSongUpdates.size() == 0 && !(current instanceof BMSPlayer)) {
 				startSongUpdateLocked(SongUpdateRequestQueue.request(path, updateParentWhenMissing, completion));
 				return;
 			}
@@ -1748,7 +1745,12 @@ public class MainController {
 	private void finishSongUpdateIfReady() {
 		SongUpdateRequestQueue.Request completed;
 		synchronized (songUpdateLock) {
-			if (updateSong == null || updateSong.isAlive()) {
+			if (current instanceof BMSPlayer || (updateSong != null && updateSong.isAlive())) {
+				return;
+			}
+			if (updateSong == null) {
+				SongUpdateRequestQueue.Request queued = pendingSongUpdates.poll();
+				if (queued != null) startSongUpdateLocked(queued);
 				return;
 			}
 			completed = activeSongUpdateRequest;

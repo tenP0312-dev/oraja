@@ -27,6 +27,35 @@ class BgaPlaybackCoordinatorTest {
         while (!done.getAsBoolean() && System.nanoTime() < deadline) Thread.sleep(2);
         assertTrue(done.getAsBoolean());
     }
+    @Test void aheadDecoderSleepsUntilClockAdvancesAndStopReleasesIt() throws Exception {
+        var live = new AtomicInteger();
+        var parked = new CountDownLatch(1);
+        var steps = new AtomicInteger();
+        var worker = new AtomicReference<Thread>();
+        var coordinator = new BgaPlaybackCoordinator(new Config(), movie -> new FakeDecoder(live) {
+            @Override public boolean needsStep(long targetUs, boolean loop) {
+                worker.set(Thread.currentThread());
+                if (targetUs >= 40_000) return true;
+                parked.countDown();
+                return false;
+            }
+            @Override public void step(long targetUs, boolean loop) { steps.incrementAndGet(); }
+        });
+        var movie = coordinator.movie(SongResources.local(Path.of("ahead.mp4")));
+        try {
+            coordinator.beginTick(0);
+            assertTrue(coordinator.request(movie, 0, 0, 1, false));
+            assertTrue(parked.await(3, TimeUnit.SECONDS));
+            await(() -> worker.get().getState() == Thread.State.WAITING);
+            assertEquals(0, steps.get());
+            coordinator.beginTick(40);
+            assertTrue(coordinator.request(movie, 40, 0, 1, false));
+            await(() -> steps.get() > 0);
+            movie.stop();
+            await(() -> live.get() == 0);
+        } finally { coordinator.dispose(); }
+    }
+
     @Test void offNeverOpensEvenWhenExplicitlyRequested() throws Exception {
         Config config = new Config(); config.setBgaQualityMode(BgaQualityProfile.Mode.OFF);
         AtomicInteger opens = new AtomicInteger();

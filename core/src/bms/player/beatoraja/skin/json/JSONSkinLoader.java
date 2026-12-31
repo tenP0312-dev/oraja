@@ -596,6 +596,7 @@ public class JSONSkinLoader extends SkinLoader {
 		}
 		offsets[dst.offsets.length] = dst.offset;
 		obj.setOffsetID(offsets);
+		obj.setOffsetCenter(dst.offsetcenter);
 		if (dst.stretch >= 0) {
 			obj.setStretch(dst.stretch);
 		}
@@ -618,7 +619,7 @@ public class JSONSkinLoader extends SkinLoader {
 		if (imagefile.exists()) {
 			boolean isMovie = false;
 			 for (String mov : BGAProcessor.mov_extension) {
-				 if (imagefile.getName().toLowerCase().endsWith(mov)) {
+				 if (imagefile.getName().toLowerCase(java.util.Locale.ROOT).endsWith(mov)) {
 					 try {
 					 	SkinSourceMovie mm = new SkinSourceMovie(imagefile.getAbsolutePath());
 					 	data.data = mm;

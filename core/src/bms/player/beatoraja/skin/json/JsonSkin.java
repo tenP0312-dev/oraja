@@ -467,6 +467,7 @@ public class JsonSkin {
 		public TimerProperty timer;
 		public int loop;
 		public int center;
+		public int offsetcenter;
 		public int offset;
 		public int[] offsets = new int[0];
 		public int stretch = -1;

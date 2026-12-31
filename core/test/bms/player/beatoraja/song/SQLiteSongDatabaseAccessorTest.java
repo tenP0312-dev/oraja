@@ -25,6 +25,92 @@ class SQLiteSongDatabaseAccessorTest {
     Path temporary;
 
     @Test
+    void rebuildKeepsOfflineRootAndRemovesOnlyConfirmedMissingCharts() throws Exception {
+        Path live = Files.createDirectory(temporary.resolve("live"));
+        Path offline = Files.createDirectory(temporary.resolve("offline"));
+        Files.writeString(offline.resolve("a.bms"), chartWithTitle("Offline"));
+        Path chart = Files.writeString(live.resolve("b.bms"), chartWithTitle("Removed"));
+        String[] roots = {live.toString(), offline.toString()};
+        var db = new SQLiteSongDatabaseAccessor(temporary.resolve("library.db").toString(), roots);
+        db.updateSongDatas(null, roots, false, false, null);
+        Files.move(offline, temporary.resolve("unmounted"));
+        Files.delete(chart);
+        db.updateSongDatas(null, roots, true, false, null);
+        assertEquals(1, db.getSongDatas("title", "Offline").length);
+        assertEquals(0, db.getSongDatas("title", "Removed").length);
+    }
+
+    @Test
+    void rebuildReparsesUnchangedTimestampsAndRetainsUnreadableArchives() throws Exception {
+        Path root = Files.createDirectory(temporary.resolve("songs"));
+        Path folder = Files.createDirectory(root.resolve("chart"));
+        Path file = Files.writeString(folder.resolve("a.bms"), chartWithTitle("Before"));
+        Path archive = root.resolve("group.zip");
+        writeChartArchive(archive, "Archived");
+        FileTime timestamp = Files.getLastModifiedTime(file);
+        String[] roots = {root.toString()};
+        var db = new SQLiteSongDatabaseAccessor(temporary.resolve("library.db").toString(), roots, true);
+        db.updateSongDatas(null, roots, false, false, null);
+        Files.writeString(file, chartWithTitle("After"));
+        Files.setLastModifiedTime(file, timestamp);
+        Files.writeString(archive, "incomplete");
+        db.updateSongDatas(null, roots, true, false, null);
+        assertEquals(1, db.getSongDatas("title", "After").length);
+        assertEquals(1, db.getSongDatas("title", "Archived").length);
+    }
+
+    @Test
+    void deletedFolderWithSqlWildcardDoesNotDeleteItsSibling() throws Exception {
+        Path root = Files.createDirectory(temporary.resolve("songs"));
+        Path removed = Files.createDirectory(root.resolve("pack_1"));
+        Path other = Files.createDirectory(root.resolve("packA1"));
+        Files.writeString(removed.resolve("a.bms"), chartWithTitle("Removed"));
+        Files.writeString(other.resolve("b.bms"), chartWithTitle("Kept"));
+        String[] roots = {root.toString()};
+        var db = new SQLiteSongDatabaseAccessor(temporary.resolve("library.db").toString(), roots);
+        db.updateSongDatas(null, roots, false, false, null);
+        Files.move(removed, temporary.resolve("elsewhere"));
+        db.updateSongDatas(null, roots, false, false, null);
+        assertEquals(0, db.getSongDatas("title", "Removed").length);
+        assertEquals(1, db.getSongDatas("title", "Kept").length);
+    }
+
+    @Test
+    void changedRootSpellingDoesNotDuplicateCharts() throws Exception {
+        Path root = Files.createDirectory(temporary.resolve("songs"));
+        Path folder = Files.createDirectory(root.resolve("chart"));
+        Files.writeString(folder.resolve("a.bms"), chartWithTitle("Once"));
+        String[] absolute = {root.toString()};
+        String[] relative = {Path.of("").toAbsolutePath().relativize(root).toString()};
+        var db = new SQLiteSongDatabaseAccessor(temporary.resolve("library.db").toString(), relative);
+        db.updateSongDatas(null, relative, false, false, null);
+        for (boolean rebuild : new boolean[]{true, false}) {
+            String[] roots = rebuild ? absolute : relative;
+            db.updateSongDatas(null, roots, rebuild, false, null);
+            assertEquals(1, db.getSongDatas("title", "Once").length);
+            assertEquals(Path.of(roots[0], "chart", "a.bms").toString(),
+                    db.getSongDatas("title", "Once")[0].getPath());
+        }
+        // A folder update given in the other spelling is cleaned up by the next full scan.
+        db.updateSongDatas(folder.toString(), relative, false, false, null);
+        db.updateSongDatas(null, relative, false, false, null);
+        assertEquals(1, db.getSongDatas("title", "Once").length);
+    }
+
+    @Test
+    void rootMembershipStopsAtPathSeparator() throws Exception {
+        Path first = Files.createDirectory(temporary.resolve("bms"));
+        Path other = Files.createDirectory(temporary.resolve("bms2"));
+        Files.writeString(other.resolve("a.bms"), chartWithTitle("Unregistered"));
+        String[] roots = {first.toString(), other.toString()};
+        var db = new SQLiteSongDatabaseAccessor(temporary.resolve("library.db").toString(), roots);
+        db.updateSongDatas(null, roots, false, false, null);
+        assertEquals(1, db.getSongDatas("title", "Unregistered").length);
+        db.updateSongDatas(null, new String[]{first.toString()}, false, false, null);
+        assertEquals(0, db.getSongDatas("title", "Unregistered").length);
+    }
+
+    @Test
     void readsCommittedSongsWhileFolderRefreshHoldsWriteTransaction() throws Exception {
         Path database = temporary.resolve("songdata.db");
         SQLiteSongDatabaseAccessor accessor = new SQLiteSongDatabaseAccessor(

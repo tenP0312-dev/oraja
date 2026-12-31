@@ -1,17 +1,12 @@
 package bms.player.beatoraja;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 
 import com.badlogic.gdx.utils.Json;
 import com.badlogic.gdx.utils.JsonWriter.OutputType;
@@ -159,24 +154,15 @@ public class TableData implements Validatable {
 	public static void write(Path p, TableData td) {
 		try {
 			td.shrink();
-			OutputStream os = null;
-			if(p.toString().endsWith(".bmt")) {
-				os = new GZIPOutputStream(new FileOutputStream(p.toFile()));
-			} else if(p.toString().endsWith(".json")) {
-				os = new FileOutputStream(p.toFile());
-			}
-			
-			if(os != null) {
+			boolean gzip = p.toString().endsWith(".bmt");
+			if (gzip || p.toString().endsWith(".json")) {
 				Json json = new Json();
 				json.setElementType(TableData.class, "folder", ArrayList.class);
 				json.setElementType(TableData.TableFolder.class, "songs", ArrayList.class);
 				json.setElementType(TableData.class, "course", ArrayList.class);
 				json.setElementType(CourseData.class, "trophy", ArrayList.class);
 				json.setOutputType(OutputType.json);
-				OutputStreamWriter fw = new OutputStreamWriter(new BufferedOutputStream(os), "UTF-8");
-				fw.write(json.prettyPrint(td));
-				fw.flush();
-				fw.close();				
+				SafeFiles.writeJson(p, json.prettyPrint(td), gzip);
 			}
 		} catch (IOException e) {
 			e.printStackTrace();

@@ -29,11 +29,15 @@ import bms.player.beatoraja.skin.property.EventFactory.EventType;
 public class CourseResult extends AbstractResult {
 	private static final Logger logger = LoggerFactory.getLogger(CourseResult.class);
 
+	static boolean canWriteScore(boolean persistScore, BMSPlayerMode mode) {
+		return persistScore && mode.mode == BMSPlayerMode.Mode.PLAY;
+	}
+
 	static boolean shouldPersistScore(BMSModel[] models, String workDirectory) {
 		return !BMSIRTestPlayFolder.containsAny(models, workDirectory);
 	}
 
-	private List<IRSendStatus> irSendStatus = new ArrayList<IRSendStatus>();
+	private final List<IRSendStatus> irSendStatus = new java.util.concurrent.CopyOnWriteArrayList<>();
 
 	private ResultKeyProperty property;
 	private BMSIRCourseQualification.Result bmsirQualification =
@@ -70,6 +74,7 @@ public class CourseResult extends AbstractResult {
 			property = ResultKeyProperty.BEAT_7K;
 		}
 
+		scoreSaveFailed = false;
 		updateScoreDatabase();
 		if (resource.getCourseData() != null) {
 			bmsirQualification = BMSIRCourseQualification.evaluate(
@@ -80,7 +85,7 @@ public class CourseResult extends AbstractResult {
 		}
 
 		// リプレイの自動保存
-		if(resource.getPlayMode().mode == BMSPlayerMode.Mode.PLAY){
+		if(!scoreSaveFailed && resource.getPlayMode().mode == BMSPlayerMode.Mode.PLAY){
 			for(int i=0;i<REPLAY_SIZE;i++){
 				if(MusicResult.ReplayAutoSaveConstraint.get(resource.getPlayerConfig().getAutoSaveReplay()[i]).isQualified(oldscore ,getNewScore())) {
 					saveReplayData(i);
@@ -136,66 +141,69 @@ public class CourseResult extends AbstractResult {
         	}
 
 			Thread irprocess = new Thread(() -> {
-				int irsend = 0;
-				boolean succeed = true;
-				List<IRSendStatus> removeIrSendStatus = new ArrayList<>();
+				try {
+					int irsend = 0;
+					boolean succeed = true;
+					List<IRSendStatus> removeIrSendStatus = new ArrayList<>();
 
-				for (IRSendStatus irc : irSendStatus) {
-					try {
-						if (irsend == 0) {
-							timer.switchTimer(TIMER_IR_CONNECT_BEGIN, true);
-						}
-						irsend++;
-						succeed &= irc.send();
-						if (irc.retry < 0 || irc.retry > main.getConfig().getIrSendCount()) {
+					for (IRSendStatus irc : irSendStatus) {
+						try {
+							if (irsend == 0) {
+								timer.switchTimer(TIMER_IR_CONNECT_BEGIN, true);
+							}
+							irsend++;
+							succeed &= irc.send();
+							if (irc.retry < 0 || irc.retry > main.getConfig().getIrSendCount()) {
+								removeIrSendStatus.add(irc);
+							}
+						} catch (Exception e) {
+							logger.warn("IR送信時の例外:{}", e.getMessage());
+							e.printStackTrace();
+							// remove from queue
 							removeIrSendStatus.add(irc);
 						}
-					} catch (Exception e) {
-						logger.warn("IR送信時の例外:{}", e.getMessage());
-						e.printStackTrace();
-						// remove from queue
-						removeIrSendStatus.add(irc);
 					}
-				}
-				boolean rankingRefreshNeeded = irSendStatus.stream().anyMatch(score -> score.rankingRefreshRequested);
-				irSendStatus.removeAll(removeIrSendStatus);
+					boolean rankingRefreshNeeded = irSendStatus.stream().anyMatch(score -> score.rankingRefreshRequested);
+					irSendStatus.removeAll(removeIrSendStatus);
 
-				if (irsend > 0 && rankingRefreshNeeded && ir[0].config.isImportrival()
-						&& irSendStatus.stream().anyMatch(score -> score.status == ir[0])) {
-					timer.switchTimer(succeed ? TIMER_IR_CONNECT_SUCCESS : TIMER_IR_CONNECT_FAIL, true);
-					try {
-						IRCourseData request = IRCourseData.forRanking(resource.getCourseData(), lnmode,
-								bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel()));
-						IRResponse<bms.player.beatoraja.ir.IRScoreData[]> response = ir[0].connection.getCoursePlayData(null, request);
-						if (response.isSucceeded() && RankingData.matchesContract(response.getData(),
-								request.bmsirRankingLnType, request.bmsirRankingNotes)) {
-							ranking.setContract(new IRLongNoteContract(request.bmsirRankingLnType, request.bmsirRankingNotes));
-							ranking.updateScore(response.getData(), newscore.getExscore() > oldscore.getExscore() ? newscore : oldscore);
-							main.getRankingDataCache().updateCourseAfterSuccessfulSubmit(
-									resource.getCourseData(),
-									new IRRankingContext(lnmode, bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel())),
-									response.getData(), newscore.getExscore() > oldscore.getExscore() ? newscore : oldscore);
-							for (IRSendStatus sent : irSendStatus) {
-								if (!sent.rankingRefreshRequested || sent.status == null || sent.status != ir[0]) continue;
-								main.getPersistentRankingDataStore().save(
-										main.getPlayerPath(), main.getPlayerConfig().getId(), sent.status,
+					if (irsend > 0 && rankingRefreshNeeded && ir[0].config.isImportrival()
+							&& irSendStatus.stream().anyMatch(score -> score.status == ir[0])) {
+						timer.switchTimer(succeed ? TIMER_IR_CONNECT_SUCCESS : TIMER_IR_CONNECT_FAIL, true);
+						try {
+							IRCourseData request = IRCourseData.forRanking(resource.getCourseData(), lnmode,
+									bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel()));
+							IRResponse<bms.player.beatoraja.ir.IRScoreData[]> response = ir[0].connection.getCoursePlayData(null, request);
+							if (response.isSucceeded() && RankingData.matchesContract(response.getData(),
+									request.bmsirRankingLnType, request.bmsirRankingNotes)) {
+								ranking.setContract(new IRLongNoteContract(request.bmsirRankingLnType, request.bmsirRankingNotes));
+								ranking.updateScore(response.getData(), newscore.getExscore() > oldscore.getExscore() ? newscore : oldscore);
+								main.getRankingDataCache().updateCourseAfterSuccessfulSubmit(
+										resource.getCourseData(),
 										new IRRankingContext(lnmode, bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel())),
-										RankingData.cacheIdentity(resource.getCourseData(),
-												new IRRankingContext(lnmode, bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel())))
-											+ ":" + request.bmsirRankingLnType + ":" + request.bmsirRankingNotes,
-									response.getData());
+										response.getData(), newscore.getExscore() > oldscore.getExscore() ? newscore : oldscore);
+								for (IRSendStatus sent : irSendStatus) {
+									if (!sent.rankingRefreshRequested || sent.status == null || sent.status != ir[0]) continue;
+									main.getPersistentRankingDataStore().save(
+											main.getPlayerPath(), main.getPlayerConfig().getId(), sent.status,
+											new IRRankingContext(lnmode, bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel())),
+											RankingData.cacheIdentity(resource.getCourseData(),
+													new IRRankingContext(lnmode, bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel())))
+												+ ":" + request.bmsirRankingLnType + ":" + request.bmsirRankingNotes,
+										response.getData());
+								}
+								rankingOffset = ranking.getRank() > 10 ? ranking.getRank() - 5 : 0;
+								logger.info("IRからのスコア取得成功 : {}", response.getMessage());
+							} else {
+								logger.warn("IRからのスコア取得失敗 : {}", response.getMessage());
 							}
-							rankingOffset = ranking.getRank() > 10 ? ranking.getRank() - 5 : 0;
-							logger.info("IRからのスコア取得成功 : {}", response.getMessage());
-						} else {
-							logger.warn("IRからのスコア取得失敗 : {}", response.getMessage());
+						} catch (Exception e) {
+							logger.warn("IRからのスコア取得時例外:{}", e.getMessage());
+							e.printStackTrace();
 						}
-					} catch (Exception e) {
-						logger.warn("IRからのスコア取得時例外:{}", e.getMessage());
-						e.printStackTrace();
 					}
+				} finally {
+					state = STATE_IR_FINISHED;
 				}
-				state = STATE_IR_FINISHED;
 			});
 			irprocess.start();
 		}
@@ -351,11 +359,12 @@ public class CourseResult extends AbstractResult {
 				Arrays.asList(resource.getCourseData().getSong()).stream().mapToInt(sd -> sd.getNotes()).sum());
 		getScoreDataProperty().update(newscore);
 
-		if (persistScore) {
-			main.getPlayDataAccessor().writeScoreData(newscore, models, config.getLnmode(),
-					random, resource.getConstraint(), resource.isUpdateCourseScore());
-			logger.info("スコアデータベース更新完了 ");
-		} else {
+		if (canWriteScore(persistScore, resource.getPlayMode())) {
+			if (!main.getPlayDataAccessor().tryWriteScoreData(newscore, models, config.getLnmode(),
+					random, resource.getConstraint(), resource.isUpdateCourseScore())) {
+				reportScoreSaveFailure();
+			}
+		} else if (!persistScore) {
 			logger.info("作業フォルダの譜面を含むため、コーススコアとリプレイは保存されません");
 		}
 	}
@@ -394,10 +403,8 @@ public class CourseResult extends AbstractResult {
 				for(int i = 0; i < rd.length; i++) {
 					rd[i].gauge = resource.getPlayerConfig().getGauge();
 				}
-				main.getPlayDataAccessor().wrireReplayData(rd, resource.getCourseBMSModels(),
-						resource.getPlayerConfig().getLnmode(), index, resource.getConstraint());
-				saveReplay[index] = ReplayStatus.SAVED;
-				main.saveLastRecording("ON_REPLAY");
+				finishReplaySave(index, main.getPlayDataAccessor().tryWriteReplayData(rd, resource.getCourseBMSModels(),
+						resource.getPlayerConfig().getLnmode(), index, resource.getConstraint()));
 			}
 		}
 	}

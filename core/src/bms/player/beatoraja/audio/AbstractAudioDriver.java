@@ -24,6 +24,10 @@ import com.badlogic.gdx.utils.*;
  *            音源データ
  */
 public abstract class AbstractAudioDriver<T> implements AudioDriver {
+	private volatile int missingSounds;
+
+	@Override
+	public int missingSoundCount() { return missingSounds; }
 	private static final Logger logger = LoggerFactory.getLogger(AbstractAudioDriver.class);
 
 	/**
@@ -335,6 +339,8 @@ public abstract class AbstractAudioDriver<T> implements AudioDriver {
 	public synchronized void setModel(BMSModel model, SongResource resource) {
 		logger.info("音源ファイル読み込み開始。");
 		String[] wavlist = model.getWavList();
+		missingSounds = 0;
+		var fallback = new bms.player.beatoraja.song.ResourceFallback();
 		final int wavcount = wavlist.length;
 		boolean use_defaultsound = false;
 		Array<SliceWav<T>>[] slicesound;
@@ -401,7 +407,26 @@ public abstract class AbstractAudioDriver<T> implements AudioDriver {
 				}
 				soundResources.put(wavid, soundResource);
 				if (requiresLoad(soundResource, waventry.getValue())) {
-					for (SongResource candidate : AudioDriver.getResources(soundResource)) {
+					SongResource[] candidates = AudioDriver.getResources(soundResource);
+					if (wavid < wavcount && candidates.length == 1 && candidates[0] == soundResource) {
+						try {
+							if (!soundResource.exists()) {
+								SongResource found = fallback.find(soundResource, "wav", "flac", "ogg", "mp3");
+								if (found != null) {
+									soundResources.put(wavid, found);
+									candidates[0] = found;
+								} else {
+									missingSounds++;
+									logger.warn("Missing audio resource: {}", wavlist[wavid]);
+									soundResources.remove(wavid);
+									continue;
+								}
+							}
+						} catch (java.io.IOException e) {
+							logger.warn("Cannot check sound resource: {}", wavlist[wavid]);
+						}
+					}
+					for (SongResource candidate : candidates) {
 						if (candidate.localPath().isEmpty()) {
 							resourcesToMaterialize.putIfAbsent(candidate.cacheKey(), candidate);
 						}

@@ -22,6 +22,11 @@ public interface TimerProperty {
 		return getMicro(state) == Long.MIN_VALUE;
 	}
 
+	/** A positive answer must not evaluate a script or change the timer. */
+	default boolean isDefinitelyOff(MainState state) {
+		return false;
+	}
+
 	/**
 	 * タイマーIDに依存した処理のためのバックドア
 	 * @return タイマーID (スクリプトによるタイマー定義の場合は {@code Integer.MIN_VALUE})

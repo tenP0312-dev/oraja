@@ -1,6 +1,8 @@
 package bms.player.beatoraja.result;
 
 import bms.model.BMSModel;
+import bms.player.beatoraja.BMSPlayerMode;
+import bms.player.beatoraja.song.SongData;
 import bms.model.ChartInformation;
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +12,23 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BMSIRTestPlayResultPolicyTest {
+    @Test void onlyNormalCoursesCanIncrementStoredPlayCounts() {
+        assertTrue(CourseResult.canWriteScore(true, BMSPlayerMode.PLAY));
+        assertFalse(CourseResult.canWriteScore(false, BMSPlayerMode.PLAY));
+        assertFalse(CourseResult.canWriteScore(true, BMSPlayerMode.REPLAY_1));
+        assertFalse(CourseResult.canWriteScore(true, BMSPlayerMode.AUTOPLAY));
+        assertFalse(CourseResult.canWriteScore(true, BMSPlayerMode.PRACTICE));
+    }
+
+    @Test void delayedRankingRefreshRejectsReboundSongAndPlayer() {
+        SongData song = new SongData();
+        song.setSha256("first");
+        assertTrue(MusicResult.canRefresh(song, "first", "alice", "alice"));
+        assertFalse(MusicResult.canRefresh(song, "first", "alice", "bob"));
+        song.setSha256("second");
+        assertFalse(MusicResult.canRefresh(song, "first", "alice", "alice"));
+    }
+
     @Test void convertedTrialIsDisposableOutsideWorkFolders() {
         BMSModel chart = model("/songs/released/chart.bms");
         chart.getValues().put(bms.player.beatoraja.pattern.BMSIRSevenToNineModifier.MODEL_PREVIEW, "1");

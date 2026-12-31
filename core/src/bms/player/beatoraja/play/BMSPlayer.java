@@ -90,6 +90,11 @@ public class BMSPlayer extends MainState {
 	 * リプレイデータ
 	 */
 	private ReplayData replay = null;
+	private ReplayRules replayRules;
+
+	JudgeAlgorithm replayAlgorithm(JudgeAlgorithm fallback) {
+		return replayRules == null ? fallback : replayRules.algorithm();
+	}
 
 	private FloatArray[] gaugelog;
 
@@ -816,6 +821,13 @@ public class BMSPlayer extends MainState {
 						|| BMSIRArenaClient.blocksLocalOneBass() || Client.connected.get()
 						|| ghostBattle.isPresent() || BMSIRSevenToNineModifier.isApplied(model));
 		int requestedGauge = replay != null ? replay.gauge : config.getGauge();
+		if (autoplay.mode == BMSPlayerMode.Mode.REPLAY && courseGaugeInitialValue <= 0
+				&& resource.getCourseBMSModels() == null && resource.getConstraint().length == 0
+				&& !BMSIRArenaClient.blocksLocalOneBass() && !Client.connected.get()
+				&& ghostBattle.isEmpty() && maniacContext == null && !NantokaManiaRules.isActive(model)
+				&& !BMSIRSevenToNineModifier.isApplied(model)) {
+			replayRules = ReplayRules.read(replay);
+		}
 		gauge = courseGaugeInitialValue > 0
 				? CourseGaugePolicy.create(model, requestedGauge, courseGaugeInitialValue)
 				: GrooveGauge.create(model, requestedGauge, resource);
@@ -1051,6 +1063,16 @@ public class BMSPlayer extends MainState {
 						break;
 					}
 
+					if (autoplay.mode == BMSPlayerMode.Mode.PLAY && !Client.connected.get()
+							&& !BMSIRArenaClient.blocksLocalOneBass() && resource.getCourseBMSModels() == null) {
+						int missingAudio = main.getAudioProcessor().missingSoundCount();
+						int missingBga = bga == null ? 0 : bga.missingVisualCount();
+						if (missingAudio + missingBga > 0) {
+							ImGuiNotify.warning("Missing chart resources (audio " + missingAudio
+									+ ", BGA " + missingBga + "). See log for filenames.");
+						}
+					}
+
 					if (Client.connected.get()) {
 						state = STATE_WAIT;
 						TimingDiagnostics.playStageChanged("READY");
@@ -1103,6 +1125,7 @@ public class BMSPlayer extends MainState {
 					}
 					lanerender.init(model);
 					keyinput.setKeyBeamStop(false);
+					keysound.stopBGPlay();
 					timer.setTimerOff(TIMER_PLAY);
 					timer.setTimerOff(TIMER_RHYTHM);
 					timer.setTimerOff(TIMER_FAILED);
@@ -1205,6 +1228,7 @@ public class BMSPlayer extends MainState {
 				final long deltaplay = deltatime * (100 - playspeed) / 100;
 				PracticeProperty property = practice.getPracticeProperty();
 				timer.setMicroTimer(TIMER_PLAY, timer.getMicroTimer(TIMER_PLAY) + deltaplay);
+				keysound.updateClock();
 
 				rhythm.update(this, deltatime, lanerender.getNowBPM(), property.freq);
 
@@ -1247,14 +1271,17 @@ public class BMSPlayer extends MainState {
 				}
 				// Fixed-mode failure must not fall back to another gauge.
 				final int gaugeAutoShift = NantokaManiaRules.isActive(model)
-						? PlayerConfig.GAUGEAUTOSHIFT_NONE : config.getGaugeAutoShift();
+						? PlayerConfig.GAUGEAUTOSHIFT_NONE
+						: replayRules != null ? replayRules.shift() : config.getGaugeAutoShift();
 				// stage failed判定
 				if (gaugeAutoShift == PlayerConfig.GAUGEAUTOSHIFT_BESTCLEAR || gaugeAutoShift == PlayerConfig.GAUGEAUTOSHIFT_SELECT_TO_UNDER) {
+					int selected = replayRules != null ? replayRules.gauge() : config.getGauge();
+					int bottom = replayRules != null ? replayRules.bottom() : config.getBottomShiftableGauge();
 					final int len = gaugeAutoShift == PlayerConfig.GAUGEAUTOSHIFT_BESTCLEAR
 							? (gauge.getType() >= GrooveGauge.CLASS ? GrooveGauge.EXHARDCLASS + 1 : GrooveGauge.HAZARD + 1)
-							: (gauge.isCourseGauge() ? Math.min(Math.max(config.getGauge(), GrooveGauge.NORMAL) + GrooveGauge.CLASS - GrooveGauge.NORMAL, GrooveGauge.EXHARDCLASS) + 1 : config.getGauge() + 1);
+							: (gauge.isCourseGauge() ? Math.min(Math.max(selected, GrooveGauge.NORMAL) + GrooveGauge.CLASS - GrooveGauge.NORMAL, GrooveGauge.EXHARDCLASS) + 1 : selected + 1);
 					int type = gauge.isCourseGauge() ? GrooveGauge.CLASS
-							: gauge.getType() < config.getBottomShiftableGauge() ? gauge.getType() : config.getBottomShiftableGauge();
+							: Math.min(gauge.getType(), bottom);
 					for (int i = type; i < len; i++) {
 						if (gauge.getGauge(i).getValue() > 0f && gauge.getGauge(i).isQualified()) {
 							type = i;
@@ -1707,6 +1734,9 @@ public class BMSPlayer extends MainState {
 		replay.laneShufflePattern = playinfo.laneShufflePattern;
 		replay.rand = playinfo.rand;
 		replay.gauge = config.getGauge();
+		replay.bmsirJudgeAlgorithm = score.getJudgeAlgorithm() == null ? null : score.getJudgeAlgorithm().name();
+		replay.bmsirGaugeAutoShift = config.getGaugeAutoShift();
+		replay.bmsirBottomGauge = config.getBottomShiftableGauge();
 		replay.bmsirCourseGaugeInitialValue = courseGaugeInitialValue;
 		replay.sevenToNinePattern = config.getSevenToNinePattern();
 		replay.randomoption = playinfo.randomoption;
@@ -1853,6 +1883,7 @@ public class BMSPlayer extends MainState {
 
 	@Override
 	public void dispose() {
+		if (keysound != null) keysound.stopBGPlay();
 		super.dispose();
 		lanerender.dispose();
 		practice.dispose();

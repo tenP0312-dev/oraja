@@ -189,8 +189,9 @@ public class SkinHeader {
 						File dir = slashindex != -1 ? new File(customFile.path.substring(0, slashindex)) : new File(customFile.path);
 						if (dir.exists() && dir.isDirectory()) {
 							List<File> l = new ArrayList<File>();
-							for (File subfile : dir.listFiles()) {
-								if (subfile.getPath().toLowerCase().endsWith(ext)) {
+							File[] files = dir.listFiles();
+							for (File subfile : files == null ? new File[0] : files) {
+								if (subfile.getPath().toLowerCase(java.util.Locale.ROOT).endsWith(ext.toLowerCase(java.util.Locale.ROOT))) {
 									l.add(subfile);
 								}
 							}

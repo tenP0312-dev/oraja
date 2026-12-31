@@ -665,7 +665,7 @@ public abstract class JsonSkinObjectLoader<S extends Skin> {
 				if (property == null) {
 					property = StringPropertyFactory.getStringProperty(text.ref);
 				}
-				if (path.toString().toLowerCase().endsWith(".fnt")) {
+				if (path.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".fnt")) {
 					if (!loader.bitmapSourceMap.containsKey(font.id)) {
 						SkinTextBitmap.SkinTextBitmapSource source = new SkinTextBitmap.SkinTextBitmapSource(path, loader.usecim);
 						source.setType(font.type);

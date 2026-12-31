@@ -13,7 +13,8 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.math.Rectangle;
-import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.graphics.glutils.ShaderProgram;
+import java.util.function.Consumer;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
 import bms.player.beatoraja.skin.Skin.SkinObjectRenderer;
@@ -28,6 +29,8 @@ public class SkinTextBitmap extends SkinText {
 	private BitmapFont font;
 	private GlyphLayout layout;
 	private float size;
+	private final Color shadowTint = new Color();
+	private final Consumer<ShaderProgram> distanceFieldUniforms = this::setDistanceFieldUniforms;
 
 	@Override
 	public void load() {
@@ -65,24 +68,26 @@ public class SkinTextBitmap extends SkinText {
 				source.getType() == SkinTextBitmapSource.TYPE_COLORED_DISTANCE_FIELD) {
 			sprite.setType(SkinObjectRenderer.TYPE_DISTANCE_FIELD);
 			setLayout(color, region);
-			sprite.draw(font, layout, x + offsetX, region.y + offsetY + region.getHeight(), shader -> {
-				shader.setUniformf("u_outlineDistance", Math.max(0.1f, 0.5f - getOutlineWidth()/2f));
-				shader.setUniformf("u_outlineColor", getOutlineColor());
-				shader.setUniformf("u_shadowColor", getShadowColor());
-				shader.setUniformf("u_shadowSmoothing", getShadowSmoothness() / 2f);
-				shader.setUniformf("u_shadowOffset",
-						new Vector2(getShadowOffset().x / source.getPageWidth(), getShadowOffset().y / source.getPageHeight()));
-			});
+			sprite.draw(font, layout, x + offsetX, region.y + offsetY + region.getHeight(), distanceFieldUniforms);
 		} else {
 			sprite.setType(SkinObjectRenderer.TYPE_BILINEAR);
 			if (!getShadowOffset().isZero()) {
-				setLayout(new Color(color.r / 2, color.g / 2, color.b / 2, color.a), region);
+				setLayout(shadowTint.set(color.r / 2, color.g / 2, color.b / 2, color.a), region);
 				sprite.draw(font, layout, x + getShadowOffset().x + offsetX, region.y - getShadowOffset().y + offsetY + region.getHeight());
 			}
 			setLayout(color, region);
 			sprite.draw(font, layout, x + offsetX, region.y + offsetY + region.getHeight());
 		}
 		font.getData().setScale(1);
+	}
+
+	private void setDistanceFieldUniforms(ShaderProgram shader) {
+		shader.setUniformf("u_outlineDistance", Math.max(0.1f, 0.5f - getOutlineWidth()/2f));
+		shader.setUniformf("u_outlineColor", getOutlineColor());
+		shader.setUniformf("u_shadowColor", getShadowColor());
+		shader.setUniformf("u_shadowSmoothing", getShadowSmoothness() / 2f);
+		shader.setUniformf("u_shadowOffset",
+				getShadowOffset().x / source.getPageWidth(), getShadowOffset().y / source.getPageHeight());
 	}
 
 	private void setLayout(Color c, Rectangle r) {

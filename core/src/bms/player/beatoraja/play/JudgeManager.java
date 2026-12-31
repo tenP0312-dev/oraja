@@ -177,7 +177,7 @@ public class JudgeManager {
         this.lntype = model.getLntype();
         Lane[] lanes = model.getLanes();
 
-        algorithm = JudgeAlgorithm.valueOf(resource.getPlayerConfig().getPlayConfig(orgmode).getPlayconfig().getJudgetype());
+        algorithm = main.replayAlgorithm(JudgeAlgorithm.valueOf(resource.getPlayerConfig().getPlayConfig(orgmode).getPlayconfig().getJudgetype()));
         BMSPlayerRule playerRule = BMSPlayerRule.getBMSPlayerRule(orgmode);
         boolean nantoka = NantokaManiaRules.isActive(model);
         if (nantoka) {

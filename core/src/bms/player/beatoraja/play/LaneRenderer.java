@@ -12,6 +12,7 @@ import bms.player.beatoraja.play.SkinNote.SkinLane;
 import bms.model.*;
 import bms.player.beatoraja.skin.Skin.SkinObjectRenderer;
 import bms.player.beatoraja.skin.SkinObject.SkinOffset;
+import bms.player.beatoraja.skin.SkinObject;
 import bms.player.beatoraja.skin.SkinImage;
 
 import com.badlogic.gdx.Gdx;
@@ -582,6 +583,10 @@ public class LaneRenderer {
 	}
 
 	public void drawLane(SkinObjectRenderer sprite, long time, SkinLane[] lanes, SkinOffset[] offsets) {
+		drawLane(sprite, time, lanes, offsets, 0);
+	}
+
+	void drawLane(SkinObjectRenderer sprite, long time, SkinLane[] lanes, SkinOffset[] offsets, int anchor) {
 		float offsetX = 0;
 		float offsetY = 0;
 		float offsetW = 0;
@@ -591,6 +596,10 @@ public class LaneRenderer {
 			offsetY += offset.y;
 			offsetW += offset.w;
 			offsetH += offset.h;
+		}
+		if (anchor != 0) {
+			offsetX -= offsetW * SkinObject.offsetCenterX(anchor);
+			offsetY -= offsetH * SkinObject.offsetCenterY(anchor);
 		}
 		if (showsStartHerePreview(
 				main.getState(),

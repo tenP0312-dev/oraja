@@ -29,6 +29,11 @@ public class TimerPropertyFactory {
 			}
 
 			@Override
+			public boolean isDefinitelyOff(MainState state) {
+				return timerId < bms.player.beatoraja.TimerManager.timerCount && isOff(state);
+			}
+
+			@Override
 			public boolean isOff(MainState state) {
 				return !state.timer.isTimerOn(timerId);
 			}

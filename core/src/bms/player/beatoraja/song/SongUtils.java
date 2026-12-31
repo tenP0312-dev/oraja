@@ -8,12 +8,13 @@ public class SongUtils {
 
 	public static String crc32(String path, String[] rootdirs, String bmspath) {
 		for (String s : rootdirs) {
-			if (Paths.get(s).toAbsolutePath().getParent().toString().equals(path)) {
+			var parent = Paths.get(s).toAbsolutePath().getParent();
+			if (parent != null && parent.toString().equals(path)) {
 				return "e2977170";
 			}
 		}
 
-		if (path.startsWith(bmspath)) {
+		if (path.startsWith(bmspath + java.io.File.separator)) {
 			path = path.substring(bmspath.length() + 1);
 		}
 		final int previousCrc32 = 0;

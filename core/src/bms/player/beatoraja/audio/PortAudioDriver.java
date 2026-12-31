@@ -36,7 +36,7 @@ public class PortAudioDriver extends AbstractAudioDriver<PCM> implements Runnabl
 
 	private long idcount;
 	
-	private boolean stop = false;
+	private volatile boolean stop;
 	
 	private final float[] buffer;
 	private final LiveOutputEqualizer equalizer;
@@ -410,6 +410,7 @@ public class PortAudioDriver extends AbstractAudioDriver<PCM> implements Runnabl
 	}
 
 	public void run() {
+		long failures = 0;
 		while(!stop) {
 			long mixStarted = TimingDiagnostics.start();
 			final float gpitch = getGlobalPitch();
@@ -467,25 +468,42 @@ public class PortAudioDriver extends AbstractAudioDriver<PCM> implements Runnabl
 				}						
 			}
 			equalizer.process(buffer);
+			for (int i = 0; i < buffer.length; i++) {
+				buffer[i] = AudioOutput.clip(buffer[i]);
+			}
 			TimingDiagnostics.finish(
 					TimingDiagnostics.Metric.PORTAUDIO_MIX,
 					mixStarted
 			);
 			
 			long writeStarted = TimingDiagnostics.start();
+			long attempt = writeStarted == 0 ? System.nanoTime() : writeStarted;
 			boolean underflow = false;
 			try {
 				underflow = stream.write(buffer, buffer.length / 2);
+				if (failures != 0) {
+					logger.info("PortAudio output recovered after {} failed writes", failures);
+					failures = 0;
+				}
 				if (underflow) {
 					TimingDiagnostics.increment(
 							TimingDiagnostics.Counter.PORTAUDIO_UNDERFLOW
 					);
 				}
-			} catch(Throwable e) {
+			} catch(Exception e) {
 				TimingDiagnostics.increment(
 						TimingDiagnostics.Counter.PORTAUDIO_WRITE_ERROR
 				);
-				e.printStackTrace();
+				if (++failures == 1) {
+					if ("Wait timed out".equals(e.getMessage())) {
+						logger.warn("PortAudio write timed out, continuing with the next buffer");
+					} else {
+						logger.warn("PortAudio write failed", e);
+					}
+				}
+				// Keep the stream open. A fast failure must not drain the mixer at CPU speed.
+				if (!stop) java.util.concurrent.locks.LockSupport.parkNanos(AudioOutput.retryDelayNanos(
+						buffer.length / 2, getSampleRate(), System.nanoTime() - attempt));
 			} finally {
 				if (writeStarted != 0) {
 					long completedNanos = System.nanoTime();
@@ -516,8 +534,12 @@ public class PortAudioDriver extends AbstractAudioDriver<PCM> implements Runnabl
 		super.dispose();
 		if(stream != null) {
 			stop = true;
-			long l = System.currentTimeMillis();
-			while(mixer.isAlive() && System.currentTimeMillis() - l < 1000);
+			java.util.concurrent.locks.LockSupport.unpark(mixer);
+			try {
+				mixer.join(1000);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
 			stream.stop();
 			stream.close();
 			

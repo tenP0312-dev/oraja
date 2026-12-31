@@ -14,6 +14,27 @@ import static org.junit.jupiter.api.Assertions.*;
 class BMSIRLongNoteReplayTest {
     @TempDir Path directory;
 
+    @Test void failedReplayWritesAreReportedAndCourseCanCreateItsOwnFolder() throws Exception {
+        Path chart = Files.writeString(directory.resolve("test.bms"),
+                "#TITLE Replay\n#BPM 120\n#WAV01 test.wav\n#00111:0101\n");
+        Config config = new Config();
+        config.setPlayerpath(directory.toString());
+        config.setPlayername("test");
+        Files.createDirectories(directory.resolve("test"));
+        PlayDataAccessor data = new PlayDataAccessor(config);
+        BMSModel model = new BMSDecoder().decode(new ChartInformation(chart, 1, null));
+        var course = new BMSModel[]{model};
+        var constraints = new CourseData.CourseDataConstraint[0];
+        Path blocked = Files.writeString(directory.resolve("test/replay"), "keep");
+        ReplayData replay = replay(false, 1);
+        assertFalse(data.tryWriteReplayData(replay, model, 1, 0));
+        assertFalse(data.tryWriteReplayData(new ReplayData[]{replay}, course, 1, 0, constraints));
+        assertEquals("keep", Files.readString(blocked));
+        Files.move(blocked, directory.resolve("original"));
+        assertTrue(data.tryWriteReplayData(new ReplayData[]{replay}, course, 1, 0, constraints));
+        assertTrue(data.existsReplayData(course, 1, 0, constraints));
+    }
+
     @Test
     void legacyAndForcedReplaysKeepTheirPolicyAndSelectedMode() throws Exception {
         Path chart = Files.writeString(directory.resolve("authored.bms"),

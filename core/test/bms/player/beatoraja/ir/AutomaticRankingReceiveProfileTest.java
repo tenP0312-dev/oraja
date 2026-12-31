@@ -12,6 +12,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AutomaticRankingReceiveProfileTest {
     @TempDir Path directory;
+    private final java.util.List<PersistentRankingDataStore> stores = new java.util.ArrayList<>();
+
+    @org.junit.jupiter.api.AfterEach
+    void closeRankingCachesBeforeTempDirectoryCleanup() {
+        stores.forEach(PersistentRankingDataStore::close);
+    }
     private static final IRRankingContext CONTEXT = new IRRankingContext(0, false);
 
     @Test
@@ -95,6 +101,7 @@ class AutomaticRankingReceiveProfileTest {
         final MainController.IRStatus status;
         final MainState state;
         Fixture(boolean course) throws Exception {
+            stores.add(store);
             Path chart = java.nio.file.Files.writeString(directory.resolve("fixture.bms"),
                     "#BPM 120\n#WAV01 a.wav\n#00111:" + "01".repeat(200) + "\n");
             SongData song = new SongData(new bms.model.BMSDecoder().decode(chart), false);

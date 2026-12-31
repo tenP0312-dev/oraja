@@ -13,6 +13,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FFmpegProcessorCommandQueueTest {
 	@Test
+	void playbackClockWakesAtFrameBoundaryAndCommandsPreemptWait() throws Exception {
+		var queue = new FFmpegProcessor.MovieCommandQueue();
+		var decoder = java.util.concurrent.Executors.newSingleThreadExecutor();
+		try {
+			queue.updateTime(40);
+			decoder.submit(() -> { queue.awaitFrame(40_000); return null; }).get(2, TimeUnit.SECONDS);
+			var waiting = decoder.submit(() -> { queue.awaitFrame(40_001); return null; });
+			org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+					() -> waiting.get(30, TimeUnit.MILLISECONDS));
+			queue.updateTime(41);
+			waiting.get(2, TimeUnit.SECONDS);
+			for (var command : FFmpegProcessor.Command.values()) {
+				var interrupted = decoder.submit(() -> { queue.awaitFrame(100_000); return queue.poll(); });
+				queue.submit(command);
+				assertEquals(command, interrupted.get(2, TimeUnit.SECONDS));
+			}
+		} finally {
+			decoder.shutdownNow();
+		}
+	}
+
+	@Test
 	void waitingDecoderReceivesPlayWithoutThreadInterrupt() throws Exception {
 		FFmpegProcessor.MovieCommandQueue queue = new FFmpegProcessor.MovieCommandQueue();
 		AtomicReference<FFmpegProcessor.Command> received = new AtomicReference<>();

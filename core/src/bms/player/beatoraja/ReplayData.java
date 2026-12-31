@@ -53,6 +53,9 @@ public final class ReplayData implements Validatable {
 	 * ゲージの種類
 	 */
 	public int gauge;
+	public String bmsirJudgeAlgorithm;
+	public int bmsirGaugeAutoShift = -1;
+	public int bmsirBottomGauge = -1;
 	/** Single-song Dan start percentage; zero preserves legacy replay behavior. */
 	public int bmsirCourseGaugeInitialValue;
 	/**

@@ -18,86 +18,84 @@ public abstract class ScoreDataCache {
     /**
      * スコアデータのキャッシュ
      */
-    private ObjectMap<String, ScoreData>[] scorecache;
+    // null is a cached miss. Protect both containsKey/get and multi-mode invalidation
+    // with one lock, but never call the database or a collector while holding it.
+    private final ObjectMap<String, ScoreData>[] scorecache = new ObjectMap[8];
+    private long generation;
 
     public ScoreDataCache() {
-        scorecache = new ObjectMap[8];
-        for (int i = 0; i < scorecache.length; i++) {
-            scorecache[i] = new ObjectMap(2000);
-        }
+        for (int i = 0; i < scorecache.length; i++) scorecache[i] = new ObjectMap<>(2000);
     }
 
-    /**
-     * 指定した楽曲データ、LN MODEに対するスコアデータを返す
-     * @param song 楽曲データ
-     * @param lnmode LN MODE
-     * @return スコアデータ。存在しない場合はnull
-     */
+    private static String key(SongData song) {
+        return bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256());
+    }
+
     public ScoreData readScoreData(SongData song, int lnmode) {
-        final int cacheindex = cacheIndex(song, lnmode);
-        if (scorecache[cacheindex].containsKey(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256()))) {
-            return scorecache[cacheindex].get(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256()));
+        int index = cacheIndex(song, lnmode);
+        String hash = key(song);
+        long version;
+        synchronized (scorecache) {
+            if (scorecache[index].containsKey(hash)) return scorecache[index].get(hash);
+            version = generation;
         }
         ScoreData score = compatibleParserScore(song, readScoreDatasFromSource(song, lnmode));
-        scorecache[cacheindex].put(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256()), score);
-        return score;
+        return publish(index, hash, score, version);
     }
 
-    /**
-     *
-     * @param collector
-     * @param songs
-     * @param lnmode
-     */
+    private ScoreData publish(int index, String hash, ScoreData score, long version) {
+        synchronized (scorecache) {
+            if (generation == version) scorecache[index].put(hash, score);
+            else if (scorecache[index].containsKey(hash)) return scorecache[index].get(hash);
+            return score;
+        }
+    }
+
     public void readScoreDatas(ScoreDataCollector collector, SongData[] songs, int lnmode) {
-        // キャッシュからの抽出
-        Array<SongData> noscore = null;
+        Array<SongData> missing = new Array<>();
+        final long version;
+        synchronized (scorecache) { version = generation; }
         for (SongData song : songs) {
-            final int cacheindex = cacheIndex(song, lnmode);
-
-            if (scorecache[cacheindex].containsKey(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256()))) {
-                collector.collect(song, scorecache[cacheindex].get(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256())));
-            } else {
-            	if(noscore == null) {
-            		noscore = new Array<SongData>();
-            	}
-                noscore.add(song);
+            int index = cacheIndex(song, lnmode);
+            String hash = key(song);
+            ScoreData score;
+            synchronized (scorecache) {
+                if (!scorecache[index].containsKey(hash)) {
+                    missing.add(song);
+                    continue;
+                }
+                score = scorecache[index].get(hash);
             }
+            collector.collect(song, score);
         }
-
-        if(noscore == null) {
-            return;
-        }
-        // キャッシュに存在しなかったスコアデータをキャッシュに登録
-        final SongData[] noscores = noscore.toArray(SongData.class);
-
-        final ScoreDataCollector cachecollector = (song, score) -> {
-            score = compatibleParserScore(song, score);
-            final int cacheindex = cacheIndex(song, lnmode);
-            scorecache[cacheindex].put(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256()), score);
-        	collector.collect(song, score);
-        };
-        readScoreDatasFromSource(cachecollector, noscores, lnmode);
+        if (missing.size == 0) return;
+        readScoreDatasFromSource((song, score) -> {
+            ScoreData value = publish(cacheIndex(song, lnmode), key(song),
+                    compatibleParserScore(song, score), version);
+            collector.collect(song, value);
+        }, missing.toArray(SongData.class), lnmode);
     }
 
     boolean existsScoreDataCache(SongData song, int lnmode) {
-        final int cacheindex = cacheIndex(song, lnmode);
-        return scorecache[cacheindex].containsKey(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256()));
+        int index = cacheIndex(song, lnmode);
+        String hash = key(song);
+        synchronized (scorecache) { return scorecache[index].containsKey(hash); }
     }
 
     public void clear() {
-        for (ObjectMap<?, ?> cache : scorecache) {
-            cache.clear();
+        synchronized (scorecache) {
+            generation++;
+            for (ObjectMap<?, ?> cache : scorecache) cache.clear();
         }
     }
 
     public void update(SongData song, int lnmode) {
-        // Multiple selector modes can address the same ordinary PB. Invalidate
-        // every alias after saving/deleting so an ON/OFF round trip stays fresh.
-        for (ObjectMap<String, ScoreData> cache : scorecache) cache.remove(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256()));
-        final int cacheindex = cacheIndex(song, lnmode);
-        ScoreData score = compatibleParserScore(song, readScoreDatasFromSource(song, lnmode));
-        scorecache[cacheindex].put(bms.player.beatoraja.BMSIRParserCompatibility.storageHash(song, song.getSha256()), score);
+        String hash = key(song);
+        synchronized (scorecache) {
+            generation++;
+            for (ObjectMap<String, ScoreData> cache : scorecache) cache.remove(hash);
+        }
+        readScoreData(song, lnmode);
     }
 
     private static ScoreData compatibleParserScore(SongData song, ScoreData score) {

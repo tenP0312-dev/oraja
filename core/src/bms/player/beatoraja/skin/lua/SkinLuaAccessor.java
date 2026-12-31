@@ -63,7 +63,18 @@ public class SkinLuaAccessor {
 	 * (os.execute, io.popen, luajava) when it is loaded.
 	 */
 	static Globals createRestrictedGlobals(IoLib ioLib) {
-		Globals globals = new Globals();
+		Globals globals = new Globals() {
+			// LuaJ leaves files open after compiling both entry points and required modules.
+			@Override
+			public LuaValue loadfile(String filename) {
+				try (var input = finder.findResource(filename)) {
+					if (input == null) throw new LuaError("Skin not found: " + filename);
+					return load(input, "@" + filename, "bt", this);
+				} catch (java.io.IOException e) {
+					throw new LuaError(e);
+				}
+			}
+		};
 		globals.load(new JseBaseLib());
 		globals.load(new PackageLib());
 		globals.load(new Bit32Lib());

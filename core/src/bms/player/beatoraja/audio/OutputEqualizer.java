@@ -53,6 +53,7 @@ public final class OutputEqualizer {
         for (int frame = 0; frame < samples.length; frame += channels) {
             for (int ch = 0; ch < channels; ch++) {
                 double x = samples[frame + ch] * preamp;
+                if (!Double.isFinite(x)) x = 0;
                 for (int band = 0; band < coefficients.length; band++) {
                     double[] c = coefficients[band];
                     if (c == null) continue;

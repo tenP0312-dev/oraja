@@ -131,6 +131,8 @@ public interface AudioDriver extends Disposable {
 	 */
 	public float getProgress();
 
+	default int missingSoundCount() { return 0; }
+
 	/**
 	 * 指定したNoteの音を鳴らす
 	 * 

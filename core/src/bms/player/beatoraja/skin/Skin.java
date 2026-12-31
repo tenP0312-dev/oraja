@@ -551,6 +551,8 @@ public class Skin {
 		private int current;
 		
 		private int blend;
+		private boolean drawingDigits;
+		private boolean digitBlendActive;
 		
 		private int type;
 		
@@ -683,7 +685,9 @@ public class Skin {
 
 		private void setFilter(Texture image) {
 			if(type == TYPE_LINEAR || type == TYPE_FFMPEG || type == TYPE_DISTANCE_FIELD) {
-				image.setFilter(TextureFilter.Linear, TextureFilter.Linear);
+				if (image.getMinFilter() != TextureFilter.Linear || image.getMagFilter() != TextureFilter.Linear) {
+					image.setFilter(TextureFilter.Linear, TextureFilter.Linear);
+				}
 			}
 		}
 		
@@ -704,6 +708,18 @@ public class Skin {
 				shaderVariableSetter.accept(shaders[type]);
 			}
 
+			// Consecutive digits share one object's blend. Keep scene and custom draws isolated.
+			if (!digitBlendActive) applyBlend();
+
+			if(color != null) {
+				orgcolor = sprite.getColor();
+				sprite.setColor(color);
+			} else {
+				orgcolor = null;
+			}
+		}
+
+		private void applyBlend() {
 			switch (blend) {
 			case 2:
 				sprite.setBlendFunction(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
@@ -721,13 +737,7 @@ public class Skin {
 				sprite.setBlendFunction(GL11.GL_ONE_MINUS_DST_COLOR, GL11.GL_ZERO);
 				break;
 			}
-
-			if(color != null) {
-				orgcolor = sprite.getColor();
-				sprite.setColor(color);				
-			} else {
-				orgcolor = null;
-			}
+			if (drawingDigits && (blend == 2 || blend == 4 || blend == 9)) digitBlendActive = true;
 		}
 		
 		private void postDraw() {
@@ -735,7 +745,19 @@ public class Skin {
 				sprite.setColor(orgcolor);				
 			}
 
-			if (blend >= 2) {
+			if (blend >= 2 && !digitBlendActive) {
+				sprite.setBlendFunction(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+			}
+		}
+
+		void beginDigits() {
+			drawingDigits = true;
+		}
+
+		void endDigits() {
+			drawingDigits = false;
+			if (digitBlendActive) {
+				digitBlendActive = false;
 				sprite.setBlendFunction(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
 			}
 		}
@@ -753,6 +775,7 @@ public class Skin {
 		}
 
 		public void setBlend(int blend) {
+			if (digitBlendActive && this.blend != blend) endDigits();
 			this.blend = blend;
 		}
 		

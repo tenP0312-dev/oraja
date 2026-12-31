@@ -52,12 +52,12 @@ public abstract class SkinLoader {
     public static Skin load(MainState state, SkinType skinType, SkinConfig sc) {
         final PlayerResource resource = state.resource;
         try {
-            if (sc.getPath().endsWith(".json")) {
+            if (sc.getPath().toLowerCase(java.util.Locale.ROOT).endsWith(".json")) {
                 JSONSkinLoader sl = new JSONSkinLoader(state, resource.getConfig());
                 Skin skin = sl.loadSkin(Paths.get(sc.getPath()), skinType, sc.getProperties());
                 SkinLoader.resource.disposeOld();
                 return skin;
-            } else if (sc.getPath().endsWith(".luaskin")) {
+            } else if (sc.getPath().toLowerCase(java.util.Locale.ROOT).endsWith(".luaskin")) {
                 LuaSkinLoader loader = new LuaSkinLoader(state, resource.getConfig());
                 Skin skin = loader.loadSkin(Paths.get(sc.getPath()), skinType, sc.getProperties());
                 SkinLoader.resource.disposeOld();
@@ -109,8 +109,9 @@ public abstract class SkinLoader {
             File imagedir = new File(imagepath.substring(0, imagepath.lastIndexOf('/')));
             if (imagedir.exists() && imagedir.isDirectory()) {
                 Array<File> l = new Array<File>();
-                for (File subfile : imagedir.listFiles()) {
-                    if (subfile.getPath().toLowerCase().endsWith(ext)) {
+                File[] entries = imagedir.listFiles();
+                for (File subfile : entries == null ? new File[0] : entries) {
+                    if (subfile.getPath().toLowerCase(java.util.Locale.ROOT).endsWith(ext.toLowerCase(java.util.Locale.ROOT))) {
                         l.add(subfile);
                     }
                 }

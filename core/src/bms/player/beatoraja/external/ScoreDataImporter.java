@@ -64,7 +64,13 @@ public class ScoreDataImporter {
         List<ScoreData> result = new ArrayList<ScoreData>();
 
         for(ScoreData score : scores) {
-            ScoreData oldsd = scoredb.getScoreData(score.getSha256(), score.getMode());
+            ScoreData oldsd;
+            try {
+                oldsd = scoredb.readForUpdate(score.getSha256(), score.getMode());
+            } catch (java.sql.SQLException error) {
+                logger.warn("既存スコアを読めないため、この譜面のインポートを省略しました", error);
+                continue;
+            }
             if(oldsd == null) {
                 oldsd = new ScoreData();
                 oldsd.setPlaycount(score.getPlaycount());
@@ -79,7 +85,7 @@ public class ScoreDataImporter {
             }
         }
         
-        scoredb.setScoreData(result.toArray(new ScoreData[result.size()]));
+        if (!scoredb.saveScores(result.toArray(new ScoreData[0]))) return;
 		logger.info("スコアインポート完了 - インポート数 : {}", result.size());
     }
 }

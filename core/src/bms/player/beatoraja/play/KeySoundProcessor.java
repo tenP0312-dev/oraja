@@ -1,9 +1,8 @@
 package bms.player.beatoraja.play;
 
-import static bms.model.DecodeLog.State.WARNING;
 import static bms.player.beatoraja.skin.SkinProperty.TIMER_PLAY;
 
-import bms.model.DecodeLog;
+import java.util.concurrent.locks.LockSupport;
 import com.badlogic.gdx.utils.Array;
 
 import bms.model.BMSModel;
@@ -12,8 +11,6 @@ import bms.model.TimeLine;
 import bms.player.beatoraja.Config;
 import bms.player.beatoraja.audio.AudioDriver;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * キー音処理用クラス
@@ -36,13 +33,26 @@ public class KeySoundProcessor {
 	}
 
 	public void startBGPlay(BMSModel model, long starttime) {
+		stopBGPlay();
 		autoThread = new AutoplayThread(model, starttime);
+		updateClock();
+		autoThread.setDaemon(true);
 		autoThread.start();
+	}
+
+	void updateClock() {
+		if (autoThread != null) {
+			autoThread.clock.update(player.timer.getNowMicroTime(TIMER_PLAY),
+					player.timer.getStartMicroTime() + player.timer.getNowMicroTime(),
+					player.timer.isFrozen() ? 0 : player.getPlaySpeed());
+		}
 	}
 	
 	public void stopBGPlay() {
 		if (autoThread != null) {
 			autoThread.stop = true;
+			LockSupport.unpark(autoThread);
+			autoThread = null;
 		}
 	}
 	
@@ -53,7 +63,8 @@ public class KeySoundProcessor {
 	 */
 	class AutoplayThread extends Thread {
 
-		private boolean stop = false;
+		private volatile boolean stop;
+		private final BgmClock clock = new BgmClock();
 
 		private final long starttime;
 		final TimeLine[] timelines;
@@ -71,15 +82,13 @@ public class KeySoundProcessor {
 
 		@Override
 		public void run() {
-			final long lasttime = timelines.length > 0 ?
-					timelines[timelines.length - 1].getMicroTime() : 0;
 			final Config config = player.resource.getConfig();
 			int p = 0;
 			for (long time = starttime; p < timelines.length && timelines[p].getMicroTime() < time; p++)
 				;
 
-			while (!stop) {
-				final long time = player.timer.getNowMicroTime(TIMER_PLAY);
+			while (!stop && p < timelines.length) {
+				final long time = clock.position(System.nanoTime() / 1000);
 				float volume = player.getAdjustedBackgroundVolume();
 				if (volume < 0) {
 					volume = config.getAudioConfig().getBgvolume();
@@ -87,21 +96,13 @@ public class KeySoundProcessor {
 				// BGレーン再生
 				while (p < timelines.length && timelines[p].getMicroTime() <= time) {
 					for (Note n : timelines[p].getBackGroundNotes()) {
+						if (stop) return;
 						audio.play(n, volume, 0);
 					}
 					p++;
 				}
 				if (p < timelines.length) {
-					try {
-						final long sleeptime = timelines[p].getMicroTime() - time;
-						if (sleeptime > 0) {
-							sleep(sleeptime / 1000);
-						}
-					} catch (InterruptedException e) {
-					}
-				}
-				if (time >= lasttime) {
-					break;
+					LockSupport.parkNanos(clock.waitNanos(timelines[p].getMicroTime() - time));
 				}
 			}
 		}

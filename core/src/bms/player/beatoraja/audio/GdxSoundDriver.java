@@ -442,7 +442,7 @@ public class GdxSoundDriver extends AbstractAudioDriver<Sound> {
 				} else if(pcm instanceof ShortDirectPCM) {
 					result = ((ByteBuffer)pcm.sample).get(pos - 44 + pcm.start * 2) & 0xff;
 				} else if(pcm instanceof FloatPCM) {
-					short s = (short) (((float[])pcm.sample)[(pos - 44) / 2 + pcm.start] * Short.MAX_VALUE);					
+					short s = (short) (AudioOutput.clip(((float[])pcm.sample)[(pos - 44) / 2 + pcm.start]) * Short.MAX_VALUE);
 					if (pos % 2 == 0) {
 						result = (s & 0x00ff);
 					} else {

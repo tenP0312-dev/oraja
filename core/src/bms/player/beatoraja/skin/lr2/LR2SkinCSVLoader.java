@@ -96,7 +96,7 @@ public abstract class LR2SkinCSVLoader<S extends Skin> extends LR2SkinLoader {
 				if (imagefile.exists()) {
 					boolean isMovie = false;
 					for (String mov : BGAProcessor.mov_extension) {
-						if (imagefile.getName().toLowerCase().endsWith(mov)) {
+						if (imagefile.getName().toLowerCase(java.util.Locale.ROOT).endsWith(mov)) {
 							try {
 								SkinSourceMovie mm = new SkinSourceMovie(imagefile.getPath());
 								imagelist.add(mm);

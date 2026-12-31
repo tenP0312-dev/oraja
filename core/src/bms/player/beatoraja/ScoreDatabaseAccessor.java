@@ -102,7 +102,8 @@ public class ScoreDatabaseAccessor extends SQLiteDatabaseAccessor {
 	public void createTable() {
 		try {
 			validate(qr);
-			if(this.getPlayerDatas(1).length == 0) {
+			// A failed query must not be mistaken for an empty player table.
+			if (qr.query("SELECT 1 FROM player LIMIT 1", rs -> !rs.next())) {
 				this.insert(qr, "player", new PlayerData());
 			}
 		} catch (SQLException e) {
@@ -129,6 +130,21 @@ public class ScoreDatabaseAccessor extends SQLiteDatabaseAccessor {
 //			qr.update("insert into info " + "(id, name, rank) " + "values(?,?,?);", info.getId(), info.getName(), info.getRank());
 		} catch (Exception e) {
 			logger.error("スコア取得時の例外:{}", e.getMessage());
+		}
+	}
+
+	/** Only an absent row means "new score". A failed or invalid read must abort the save. */
+	public ScoreData readForUpdate(String hash, int mode) throws SQLException {
+		try {
+			List<ScoreData> rows = qr.query("SELECT * FROM score WHERE sha256 = ? AND mode = ?",
+					scoreHandler, hash, mode);
+			if (rows.isEmpty()) return null;
+			if (rows.size() != 1 || !rows.get(0).validate()) {
+				throw new SQLException("Invalid existing score for mode " + mode);
+			}
+			return rows.get(0);
+		} catch (RuntimeException error) {
+			throw new SQLException("Unable to decode existing score", error);
 		}
 	}
 
@@ -298,6 +314,10 @@ public class ScoreDatabaseAccessor extends SQLiteDatabaseAccessor {
 	}
 
 	public void setScoreData(ScoreData[] scores) {
+		saveScores(scores);
+	}
+
+	public boolean saveScores(ScoreData... scores) {
 		try (Connection con = qr.getDataSource().getConnection()) {
 			con.setAutoCommit(false);
 			try {
@@ -310,7 +330,13 @@ public class ScoreDatabaseAccessor extends SQLiteDatabaseAccessor {
 						Map<String, Object> row = previous.get(0);
 						int policy = ((Number) row.get("bmsirLongNotePolicy")).intValue();
 						// A legacy import must not replace verified forced-mode results.
-						if (policy > score.getBmsirLongNotePolicy()) continue;
+						if (policy > score.getBmsirLongNotePolicy()) {
+							if (scores.length == 1) {
+								con.rollback();
+								return false;
+							}
+							continue;
+						}
 						if (policy == 0 && score.getBmsirLongNotePolicy() == BMSIRLongNoteMode.SCORE_POLICY) {
 							qr.update(con, "CREATE TABLE IF NOT EXISTS bmsir_legacy_ln_score "
 									+ "(sha256 TEXT, mode INTEGER, snapshot TEXT NOT NULL, PRIMARY KEY(sha256, mode))");
@@ -322,12 +348,14 @@ public class ScoreDatabaseAccessor extends SQLiteDatabaseAccessor {
 					this.insert(qr, con, "score", score);
 				}
 				con.commit();
+				return true;
 			} catch (Exception error) {
 				con.rollback();
 				throw error;
 			}
 		} catch (Exception e) {
 			logger.error("スコア更新時の例外:{}", e.getMessage());
+			return false;
 		}
 	}
 

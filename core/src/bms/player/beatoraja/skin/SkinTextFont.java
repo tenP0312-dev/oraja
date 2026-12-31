@@ -124,7 +124,7 @@ public class SkinTextFont extends SkinText {
                         gradientBottom, gradientTop, region.y + offsetY, region.y + offsetY + region.getHeight());
             } else {
                 if(!getShadowOffset().isZero()) {
-                    setLayout(new Color(color.r / 2, color.g / 2, color.b / 2, color.a), region);
+                    setLayout(gradientShadow.set(color.r / 2, color.g / 2, color.b / 2, color.a), region);
                     sprite.draw(font, layout, x + getShadowOffset().x + offsetX,
                             region.y - getShadowOffset().y + offsetY + region.getHeight());
                 }

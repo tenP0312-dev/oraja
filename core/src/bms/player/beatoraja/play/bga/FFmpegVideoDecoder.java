@@ -79,6 +79,10 @@ final class FFmpegVideoDecoder implements BgaPlaybackCoordinator.Decoder {
             eof = false;
         } finally { metrics.finish(BgaPerformanceMetrics.Metric.SEEK, started); }
     }
+    @Override public boolean needsStep(long targetUs, boolean loop) {
+        return eof ? loop : lastPtsUs <= targetUs + 1_000_000L / profile.fps();
+    }
+
     /** One native step per worker iteration; leave a future frame in the fixed queue. */
     public void step(long targetUs, boolean loop) throws Exception {
         if (eof) {
@@ -126,17 +130,26 @@ final class FFmpegVideoDecoder implements BgaPlaybackCoordinator.Decoder {
         if (frame.image == null || frame.image.length == 0 || !(frame.image[0] instanceof ByteBuffer source)
                 || frame.imageWidth != width || frame.imageHeight != height || frame.imageDepth != Frame.DEPTH_UBYTE
                 || frame.imageStride < width * 3) throw new IllegalArgumentException("Unsupported RGB frame layout");
-        int savedLimit = source.limit();
+        copy24(source, destination, width, height, frame.imageStride);
+    }
+
+    // Both RGB24 and BGR24 keep their original component order for the respective shaders.
+    static void copy24(ByteBuffer source, ByteBuffer destination, int width, int height, int stride) {
+        int rowBytes = Math.multiplyExact(width, 3);
+        int bytes = Math.multiplyExact(rowBytes, height);
+        if (width <= 0 || height <= 0 || stride < rowBytes || bytes > destination.capacity()
+                || (height - 1L) * stride + rowBytes > source.limit()) {
+            throw new IllegalArgumentException("Invalid 24-bit frame bounds");
+        }
         destination.clear();
-        try {
+        if (stride == rowBytes) {
+            destination.put(0, source, 0, bytes);
+        } else {
             for (int row = 0; row < height; row++) {
-                source.limit(savedLimit);
-                source.position(row * frame.imageStride);
-                source.limit(row * frame.imageStride + width * 3);
-                destination.put(source);
+                destination.put(row * rowBytes, source, row * stride, rowBytes);
             }
-        } finally { source.limit(savedLimit); source.position(0); }
-        destination.flip();
+        }
+        destination.limit(bytes);
     }
     public void close() throws Exception {
         try {
