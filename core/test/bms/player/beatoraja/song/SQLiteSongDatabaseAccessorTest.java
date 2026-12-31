@@ -76,6 +76,28 @@ class SQLiteSongDatabaseAccessorTest {
     }
 
     @Test
+    void changedRootSpellingDoesNotDuplicateCharts() throws Exception {
+        Path root = Files.createDirectory(temporary.resolve("songs"));
+        Path folder = Files.createDirectory(root.resolve("chart"));
+        Files.writeString(folder.resolve("a.bms"), chartWithTitle("Once"));
+        String[] absolute = {root.toString()};
+        String[] relative = {Path.of("").toAbsolutePath().relativize(root).toString()};
+        var db = new SQLiteSongDatabaseAccessor(temporary.resolve("library.db").toString(), relative);
+        db.updateSongDatas(null, relative, false, false, null);
+        for (boolean rebuild : new boolean[]{true, false}) {
+            String[] roots = rebuild ? absolute : relative;
+            db.updateSongDatas(null, roots, rebuild, false, null);
+            assertEquals(1, db.getSongDatas("title", "Once").length);
+            assertEquals(Path.of(roots[0], "chart", "a.bms").toString(),
+                    db.getSongDatas("title", "Once")[0].getPath());
+        }
+        // A folder update given in the other spelling is cleaned up by the next full scan.
+        db.updateSongDatas(folder.toString(), relative, false, false, null);
+        db.updateSongDatas(null, relative, false, false, null);
+        assertEquals(1, db.getSongDatas("title", "Once").length);
+    }
+
+    @Test
     void rootMembershipStopsAtPathSeparator() throws Exception {
         Path first = Files.createDirectory(temporary.resolve("bms"));
         Path other = Files.createDirectory(temporary.resolve("bms2"));

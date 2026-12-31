@@ -17,5 +17,6 @@ class ResourceFallbackTest {
 		assertEquals("A.part.Mp4", index.find(target, "mp4").name());
 		assertNull(index.find(target, "png"));
 		assertNull(index.find(SongResources.local(dir.resolve("a.part.wav")), "wav"));
+		assertNull(index.find(SongResources.local(dir.resolve("nofolder/a.wav")), "wav"));
 	}
 }

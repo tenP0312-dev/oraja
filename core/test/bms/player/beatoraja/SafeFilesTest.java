@@ -3,10 +3,12 @@ package bms.player.beatoraja;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class SafeFilesTest {
     @Test
@@ -20,6 +22,19 @@ class SafeFilesTest {
                 assertEquals(json, new String(stream.readAllBytes(), StandardCharsets.UTF_8));
             }
         }
+    }
+
+    @Test
+    void savingKeepsExistingPermissionsAndDefaultsForNewFiles(@TempDir Path dir) throws Exception {
+        assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        Path plain = Files.createFile(dir.resolve("plain"));
+        Path fresh = dir.resolve("new.json");
+        SafeFiles.writeJson(fresh, "{}", false);
+        assertEquals(Files.getPosixFilePermissions(plain), Files.getPosixFilePermissions(fresh));
+        var shared = PosixFilePermissions.fromString("rw-rw-r--");
+        Files.setPosixFilePermissions(fresh, shared);
+        SafeFiles.writeJson(fresh, "{}", false);
+        assertEquals(shared, Files.getPosixFilePermissions(fresh));
     }
 
     @Test

@@ -1,8 +1,11 @@
 package bms.player.beatoraja.song;
 
 import java.io.IOException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -21,7 +24,13 @@ public final class ResourceFallback {
 		if (files == null) {
 			files = new HashMap<>();
 			Set<String> ambiguous = new HashSet<>();
-			for (SongResource file : parent.list()) {
+			List<SongResource> children;
+			try {
+				children = parent.list();
+			} catch (NoSuchFileException | NotDirectoryException e) {
+				children = List.of(); // The whole folder is missing, so the resource is too.
+			}
+			for (SongResource file : children) {
 				String filename = file.name();
 				int i = filename.lastIndexOf('.');
 				if (i < 0) continue;

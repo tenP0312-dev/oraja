@@ -450,6 +450,9 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 
 		private void removeUnregistered(Connection conn, String table, List<Path> roots) throws SQLException {
 			// Compare actual path components. SQL LIKE treats %, _ and sibling prefixes as matches.
+			// A row must also be spelled the way this scan stores it: a row left from another
+			// spelling of the same root (relative, absolute, letter case) would duplicate its chart.
+			List<String> prefixes = Arrays.stream(bmsroot).map(p -> storedPath(Paths.get(p))).toList();
 			List<String> removed = qr.query(conn, "SELECT path FROM " + table, rs -> {
 				List<String> stale = new ArrayList<>();
 				while (rs.next()) {
@@ -457,7 +460,7 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 					if (value == null || ("folder".equals(table) && (value.startsWith("LR2files")
 							|| value.endsWith(".lr2folder")))) continue;
 					Path stored = normalized(Paths.get(value));
-					if (!underRoot(stored, roots)) stale.add(value);
+					if (!underRoot(stored, roots) || !spelledUnder(value, prefixes)) stale.add(value);
 				}
 				return stale;
 			});
@@ -471,6 +474,19 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 
 		private boolean underRoot(Path stored, List<Path> roots) {
 			for (Path configured : roots) if (stored.startsWith(configured)) return true;
+			return false;
+		}
+
+		private boolean spelledUnder(String value, List<String> prefixes) {
+			for (String prefix : prefixes) {
+				// The working directory itself is stored as an empty prefix.
+				if (prefix.isEmpty()) {
+					if (!Paths.get(value).isAbsolute()) return true;
+				} else if (value.equals(prefix) || value.startsWith(
+						prefix.endsWith(File.separator) ? prefix : prefix + File.separator)) {
+					return true;
+				}
+			}
 			return false;
 		}
 
@@ -531,6 +547,11 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 	
 	private static Path normalized(Path path) {
 		return path.toAbsolutePath().normalize();
+	}
+
+	/** The spelling of a scanned path in the song and folder tables. */
+	private String storedPath(Path path) {
+		return path.startsWith(root) ? root.relativize(path).toString() : path.toString();
 	}
 
 	private class BMSFolder {
@@ -683,7 +704,7 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 
 			// folderテーブルの更新
 			if (updateFolder) {
-				final String s = (path.startsWith(root) ? root.relativize(path).toString() : path.toString())
+				final String s = storedPath(path)
 						+ File.separatorChar;
 				// System.out.println("folder更新 : " + s);
 				Path parentpath = path.getParent();
@@ -772,7 +793,7 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 //					throw new RuntimeException(e);
 				}
 				boolean update = true;
-				String pathname = (path.startsWith(root) ? root.relativize(path).toString() : path.toString());
+				String pathname = storedPath(path);
 				SongData previous = remaining.remove(normalized(path));
 				if (previous != null) {
 					pathname = previous.getPath();
